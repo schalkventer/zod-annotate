@@ -18,7 +18,6 @@ documentation, mocking, testing and even external services.**
   + [`defineMocks(annotation, { mocks, variants })`](#definemocksannotation--mocks-variants-)
   + [`zod-annotate <folder> [--glob <pattern>]...`](#zod-annotate-folder---glob-pattern)
 + [Good to know](#good-to-know)
-+ [Development](#development)
 + [Releasing](#releasing)
   + [The first release](#the-first-release)
   + [Every release after that](#every-release-after-that)
@@ -827,63 +826,14 @@ write the same file.
 - **Components.** With React installed, the CLI can also import files that
   create elements when they load, such as a meta with JSX in it.
 
-## Development
-
-```sh
-npm install
-npm run dev
-```
-
-| Script               | Purpose                                                                          |
-| -------------------- | -------------------------------------------------------------------------------- |
-| `npm run dev`        | Watch mode                                                                       |
-| `npm run build`      | Build the package into `dist/`, and update `exports` and `bin` in `package.json` |
-| `npm test`           | Run all tests                                                                    |
-| `npm run test:watch` | Watch tests                                                                      |
-| `npm run typecheck`  | Type-check the project, its type tests included                                  |
-| `npm run lint`       | Lint the source code                                                             |
-| `npm run check`      | Run all quality checks: lint, types and tests                                    |
-| `npm run validate`   | Validate the built package, with publint and Are the Types Wrong?                |
-
-The tests run against the source, so they need no build. The files in
-`tests/fixtures` are the examples of this README, and the tests compare the two.
-
 ## Releasing
 
 ### The first release
 
-npm sets up Trusted Publishing only for a package that exists, so the first
-version is published by hand.
 
-1. Push this repository to GitHub, and add it to `package.json`. npm rejects a
-   trusted publish when this URL does not match the repository exactly:
-
-   ```json
-   "repository": { "type": "git", "url": "git+https://github.com/<owner>/<repo>.git" }
-   ```
-
-2. Create an account on [npmjs.com](https://www.npmjs.com/signup) and turn on
-   two-factor authentication.
-3. Publish from a clean checkout. `prepublishOnly` runs every check and the
-   build first:
-
-   ```sh
-   npm login
-   npm publish
-   ```
-
-   Don't push a `v0.1.0` tag: the workflow would try to publish the same version
-   again, and fail.
-
-4. On npmjs.com, open the package, then **Settings → Trusted Publisher → GitHub
-   Actions**, and fill in:
-   - **Organization or user** and **Repository**: as in the URL above
-   - **Workflow filename**: `publish.yml`
-   - **Environment name**: leave empty
-   - **Allowed actions**: turn on `npm publish`, which is off by default
-5. Publish the next version within 2 days, as below. A trusted publisher that
+1. Publish the next version within 2 days, as below. A trusted publisher that
    has not been used by then expires, and has to be made again.
-6. After that, under **Settings → Publishing access**, choose **Require
+2. After that, under **Settings → Publishing access**, choose **Require
    two-factor authentication and disallow tokens**.
 
 ### Every release after that

@@ -9,6 +9,8 @@ export default defineConfig({
   deps: { neverBundle: [/^node:/] },
   target: "es2023",
   dts: true,
+  // printed on every build that emits types with TypeScript 7; it says nothing about this package
+  suppressWarnings: ["TypeScript Go is experimental"],
   sourcemap: true,
   clean: true,
   // keeps `exports` and `bin` in package.json in step with the entries

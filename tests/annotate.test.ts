@@ -123,7 +123,6 @@ describe('annotate', () => {
     expect(() =>
       annotate({
         namespace: 'user',
-        fallback: { description: null },
         schema: User,
         // @ts-expect-error: meta is a Zod object schema, not the meta of the namespace id, which goes in defineMeta
         meta: { title: 'User' },
