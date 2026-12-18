@@ -1,0 +1,298 @@
+import type { z } from "zod";
+import type { INTERNALS, Internals } from "./internals";
+/** Everything the types of one annotation are worked out from. */
+export interface AnnotationTypes {
+    schema: z.ZodObject;
+    meta: z.ZodObject;
+    namespace: string;
+    separator: string;
+    /** The meta properties that have a fallback. */
+    fallback: PropertyKey;
+    /** The name of every variant, mapped to the ids it picks. */
+    variants: Record<string, string>;
+    /** Every field of the schema, worked out once, by `annotate`. */
+    field: FieldType;
+}
+/** Anything `annotate` or `defineAllVariants` returns. */
+export interface AnyAnnotation {
+    readonly [INTERNALS]: Internals;
+}
+/** The types an annotation was made with. */
+export type TypesOf<A extends AnyAnnotation> = A extends {
+    readonly [INTERNALS]: Internals<infer Types>;
+} ? Types : never;
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type Join<Id extends string, Separator extends string, Key> = `${Id}${Separator}${Key & (string | number)}`;
+/** One id, its schema, and the ids that lead from it up to the root. */
+export interface FieldType {
+    id: string;
+    schema: unknown;
+    parent: boolean;
+    /** The id itself, its parent, its grandparent and so on, so `line[n]` is the id n levels up. */
+    line: readonly string[];
+}
+/**
+ * A union with one member for a schema and one for everything below it. `Written` is the schema with
+ * the `.nullable()` and `.optional()` around it. `any` is a leaf, or its ids would never end.
+ */
+export type FieldsOf<Schema, Id extends string, Separator extends string, Above extends readonly string[] = [], Written = Schema> = IsAny<Schema> extends true ? Leaf<Id, Written, Above> : Schema extends z.ZodObject<infer Shape> ? {
+    id: Id;
+    schema: Written;
+    parent: true;
+    line: [Id, ...Above];
+} | ChildFields<Shape, Id, Separator, [Id, ...Above]> : Schema extends z.ZodOptional<infer Inner> | z.ZodExactOptional<infer Inner> | z.ZodNullable<infer Inner> ? FieldsOf<Inner, Id, Separator, Above, Written> : Leaf<Id, Written, Above>;
+type Leaf<Id extends string, Schema, Above extends readonly string[]> = {
+    id: Id;
+    schema: Schema;
+    parent: false;
+    line: [Id, ...Above];
+};
+type ChildFields<Shape, Id extends string, Separator extends string, Above extends readonly string[]> = {
+    [Key in keyof Shape]: FieldsOf<Shape[Key], Join<Id, Separator, Key>, Separator, Above>;
+}[keyof Shape];
+type SchemaAt<Field extends FieldType, Id> = Extract<Field, {
+    id: Id;
+}>["schema"];
+type LeavesUnless<Parents extends boolean, Field extends FieldType> = [
+    Parents
+] extends [false] ? Extract<Field, {
+    parent: false;
+}> : Field;
+/** The fields `Depth` levels below `Id`. A depth only known as `number` gives every field below it. */
+type FieldsBelow<Field extends FieldType, Id, Depth extends number> = number extends Depth ? Field extends {
+    line: readonly [string, ...infer Above];
+} ? [Extract<Above[number], Id>] extends [never] ? never : Field : never : Extract<Field, {
+    line: {
+        readonly [Level in Depth]: Id;
+    };
+}>;
+type Simplify<T> = {
+    [Key in keyof T]: T[Key];
+};
+/** What each meta property may be set to. */
+export type MetaInput<Meta extends z.ZodObject> = {
+    [Property in keyof Meta["shape"]]: z.input<Meta["shape"][Property]>;
+};
+/** One whole meta, in which the properties with a fallback may be left out. */
+type MetaValues<Meta extends z.ZodObject, Fallback extends PropertyKey> = Simplify<{
+    readonly [Property in Exclude<keyof Meta["shape"], Fallback>]: MetaInput<Meta>[Property];
+} & {
+    readonly [Property in Extract<keyof Meta["shape"], Fallback>]?: MetaInput<Meta>[Property];
+}>;
+/** What `defineMeta` takes: a value per id for each meta property. */
+export type MetaDefinition<Meta extends z.ZodObject, Fallback extends PropertyKey, Id extends string> = Simplify<{
+    readonly [Property in Exclude<keyof Meta["shape"], Fallback>]: Readonly<Record<Id, MetaInput<Meta>[Property]>>;
+} & {
+    readonly [Property in Extract<keyof Meta["shape"], Fallback>]?: Readonly<Partial<Record<Id, MetaInput<Meta>[Property]>>>;
+}>;
+/** The meta of one id, or of any id in a union. */
+type MetaOf<Meta extends z.ZodObject, Id> = [Id] extends [never] ? never : z.output<Meta> & {
+    id: Id;
+};
+/** Whether a variant holds an id: it is picked, is below a picked parent, or is a parent a picked id needs. */
+type IsKept<Id extends string, Separator extends string, Pick extends string> = Id extends Pick | `${Pick}${Separator}${string}` ? true : [Extract<Pick, `${Id}${Separator}${string}`>] extends [never] ? false : true;
+type KeptIds<Id extends string, Namespace extends string, Separator extends string, Pick extends string> = Id extends string ? Id extends Namespace ? Id : IsKept<Id, Separator, Pick> extends true ? Id : never : never;
+/** A schema cut down to the ids a variant holds. */
+type VariantSchema<Schema, Id extends string, Separator extends string, Pick extends string> = Schema extends z.ZodObject<infer Shape, infer Config> ? z.ZodObject<VariantShape<Shape, Id, Separator, Pick>, Config> : Schema extends z.ZodNullable<infer Inner> ? z.ZodNullable<AsSchema<VariantSchema<Inner, Id, Separator, Pick>>> : Schema extends z.ZodExactOptional<infer Inner> ? z.ZodExactOptional<AsSchema<VariantSchema<Inner, Id, Separator, Pick>>> : Schema extends z.ZodOptional<infer Inner> ? z.ZodOptional<AsSchema<VariantSchema<Inner, Id, Separator, Pick>>> : Schema;
+type VariantShape<Shape, Id extends string, Separator extends string, Pick extends string> = {
+    [Key in keyof Shape as IsKept<Join<Id, Separator, Key>, Separator, Pick> extends true ? Key : never]: AsSchema<VariantSchema<Shape[Key], Join<Id, Separator, Key>, Separator, Pick>>;
+};
+type AsSchema<T> = T extends z.core.$ZodType ? T : never;
+/** The schema of one variant of an annotation. */
+export type SchemaOfVariant<Types extends AnnotationTypes, Name extends keyof Types["variants"]> = AsObject<VariantSchema<Types["schema"], Types["namespace"], Types["separator"], Types["variants"][Name]>>;
+type AsObject<T> = T extends z.ZodObject ? T : never;
+export type IdOf<Types extends AnnotationTypes> = Types["field"]["id"];
+/** One variant, as `defineAllVariants` takes it. */
+export interface VariantDefinition<Meta extends z.ZodObject, Fallback extends PropertyKey, Id extends string> {
+    /** The name of the variant, unique within the annotation. */
+    readonly variant: string;
+    /** The ids it holds: leaves, or parents, which pick every leaf under them. */
+    readonly pick: readonly Id[];
+    /** The meta of the variant itself, which its namespace id gets too. */
+    readonly meta: MetaValues<Meta, Fallback>;
+    /** Meta that reads differently on this variant, by property and then by id. */
+    readonly overrides?: {
+        readonly [Property in keyof Meta["shape"]]?: Overrides<MetaInput<Meta>[Property], Id>;
+    };
+}
+type Overrides<Value, Id extends string> = {
+    readonly [Key in Id]?: Value;
+};
+/** Rejects overrides for ids that a variant does not hold, and for the namespace, which its own meta covers. */
+type OnlyKeptOverrides<Types extends AnnotationTypes, Variant> = Variant extends {
+    readonly pick: readonly (infer Pick extends string)[];
+} ? {
+    readonly overrides?: {
+        readonly [Property in keyof Types["meta"]["shape"]]?: {
+            readonly [Id in Types["namespace"] | Exclude<IdOf<Types>, KeptIds<IdOf<Types>, Types["namespace"], Types["separator"], Pick>>]?: never;
+        };
+    };
+} : unknown;
+type PicksByName<Variants extends readonly {
+    readonly variant: string;
+    readonly pick: readonly string[];
+}[]> = {
+    [Variant in Variants[number] as Variant["variant"]]: Variant["pick"][number];
+};
+/**
+ * The union of every id of an annotation, starting with its namespace.
+ *
+ * @example
+ * type Id = AnnotationId<typeof annotation>; // 'user' | 'user.id' | 'user.profile' | ...
+ */
+export type AnnotationId<A extends AnyAnnotation> = IdOf<TypesOf<A>>;
+/**
+ * One variant of an annotation, so a variant can be written anywhere and passed to
+ * `defineAllVariants`. Write it with `as const satisfies`, which keeps its name a literal.
+ *
+ * @example
+ * const EMAIL_ONLY = {
+ *   variant: 'email-only',
+ *   pick: ['user.profile.email'],
+ *   meta: { title: 'Email only' },
+ * } as const satisfies AnnotationVariant<typeof annotation>;
+ */
+export type AnnotationVariant<A extends AnyAnnotation> = VariantDefinition<TypesOf<A>["meta"], TypesOf<A>["fallback"], AnnotationId<A>>;
+/** The methods that an annotation and each of its variants share. */
+export interface AnnotationReader<Schema extends z.ZodObject, Meta extends z.ZodObject, Namespace extends string, Separator extends string, 
+/** The schema of the whole annotation, whose values a variant can read and change too. */
+Full extends z.ZodObject = Schema, Field extends FieldType = FieldsOf<Schema, Namespace, Separator>, 
+/** Every id of the annotation. One that a variant does not pick is typed as never, since it throws. */
+AnyId extends string = Field["id"]> {
+    /**
+     * The meta of one id, or of the ids `depth` levels below it.
+     *
+     * With no id and no depth, it gives the meta of every leaf. With a depth but no id, it counts
+     * from the root. Arrays hold only leaves, unless `parents` is true.
+     *
+     * @example
+     * annotation.getMeta(); // every leaf
+     * annotation.getMeta({ id: 'user.profile', depth: 1 }); // its direct children that are leaves
+     */
+    getMeta<Id extends AnyId | undefined = undefined, Depth extends number | undefined = undefined, Parents extends boolean = false>(query?: {
+        readonly id?: Id;
+        readonly depth?: Depth;
+        readonly parents?: Parents;
+    }): MetaResult<Meta, Field, Namespace, Id, Depth, Parents>;
+    /** The meta of one id; shorthand for `getMeta({ id })`. */
+    getMeta<Id extends AnyId>(id: Id): MetaOf<Meta, Extract<Id, Field["id"]>>;
+    /**
+     * The Zod schema of one id, as it was written, or the schemas `depth` levels below it.
+     *
+     * With no id, it starts at the root, so `getSchema()` gives the full schema. Arrays hold only
+     * leaves, unless `parents` is true.
+     */
+    getSchema<Id extends AnyId | Namespace = Namespace, Depth extends number | undefined = undefined, Parents extends boolean = false>(query?: {
+        readonly id?: Id;
+        readonly depth?: Depth;
+        readonly parents?: Parents;
+    }): SchemaResult<Field, Id, Depth, Parents>;
+    /** The Zod schema of one id; shorthand for `getSchema({ id })`. */
+    getSchema<Id extends AnyId>(id: Id): SchemaAt<Field, Id>;
+    /**
+     * The value at an id. When a parent on the way there is null or undefined, it throws, or gives
+     * null with `strict: false`.
+     */
+    getValue<Id extends AnyId, Strict extends boolean = true>(query: {
+        readonly data: z.output<Full> | z.output<Schema>;
+        readonly id: Id;
+        readonly strict?: Strict;
+    }): z.output<SchemaAt<Field, Id>> | NullUnlessStrict<Strict>;
+    /**
+     * A copy of `data` with the value at an id replaced; `data` itself is left as it was. `value` is
+     * the new value, or a function that gets the current one and returns the new one.
+     *
+     * When a parent on the way there is null or undefined, it throws, or creates that parent with
+     * `strict: false`. The result is not checked against the schema.
+     */
+    setValue<Id extends AnyId, Data extends z.output<Full> | z.output<Schema>, Strict extends boolean = true>(change: {
+        readonly data: Data;
+        readonly id: Id;
+        readonly value: z.output<SchemaAt<Field, Id>> | ((current: z.output<SchemaAt<Field, Id>> | NullUnlessStrict<Strict>) => z.output<SchemaAt<Field, Id>>);
+        readonly strict?: Strict;
+    }): Data extends z.output<Full> ? z.output<Full> : z.output<Schema>;
+}
+type NullUnlessStrict<Strict extends boolean> = [Strict] extends [true] ? never : null;
+type MetaResult<Meta extends z.ZodObject, Field extends FieldType, Namespace extends string, Id, Depth, Parents extends boolean> = Depth extends 0 ? MetaOf<Meta, Extract<Field["id"], Id extends string ? Id : Namespace>> : Depth extends number ? MetaOf<Meta, LeavesUnless<Parents, FieldsBelow<Field, Id extends string ? Id : Namespace, Depth>>["id"]>[] : Id extends string ? MetaOf<Meta, Extract<Id, Field["id"]>> : MetaOf<Meta, LeavesUnless<Parents, Field>["id"]>[];
+type SchemaResult<Field extends FieldType, Id extends string, Depth, Parents extends boolean> = Depth extends 0 | undefined ? SchemaAt<Field, Id> : Depth extends number ? LeavesUnless<Parents, FieldsBelow<Field, Id, Depth>>["schema"][] : never;
+/** What every annotation has, with or without variants. */
+interface AnnotationBase<Types extends AnnotationTypes> extends AnyAnnotation, AnnotationReader<Types["schema"], Types["meta"], Types["namespace"], Types["separator"], Types["schema"], Types["field"]> {
+    readonly [INTERNALS]: Internals<Types>;
+    /**
+     * Sets the meta of every id: for each meta property, a value per id. A property with no fallback
+     * needs a value for every id, the namespace included. A second call replaces the first.
+     */
+    defineMeta(meta: MetaDefinition<Types["meta"], Types["fallback"], IdOf<Types>>): void;
+    /** One variant, with the same methods, for the ids it picks. */
+    variant<Name extends keyof Types["variants"] & string>(name: Name): AnnotationReader<SchemaOfVariant<Types, Name>, Types["meta"], Types["namespace"], Types["separator"], Types["schema"], FieldsOf<SchemaOfVariant<Types, Name>, Types["namespace"], Types["separator"]>, IdOf<Types>>;
+    /** The meta of every variant, in the order they were given, each with its name as id. */
+    getVariant(): MetaOf<Types["meta"], keyof Types["variants"] & string>[];
+    /** The meta of one variant, with its name as id. */
+    getVariant<Name extends keyof Types["variants"] & string>(name: Name): MetaOf<Types["meta"], Name>;
+    /**
+     * Marks this annotation for the zod-annotate CLI, which writes it to a markdown file. Does
+     * nothing at runtime.
+     */
+    __generate_md__(options: {
+        /** The file to write. './' and '../' are relative to this file, the rest to the folder the CLI runs in. */
+        path: string;
+        /** Turns one meta into the title and the description paragraphs that the file shows. */
+        mapping: (meta: z.output<Types["meta"]> & {
+            id: IdOf<Types>;
+        }) => {
+            title: string;
+            description: string[];
+        };
+        /** Written as YAML front matter at the top of the file. */
+        frontmatter?: Record<string, unknown>;
+        /** Whether to put a table of contents under the title; false by default. */
+        toc?: boolean;
+    }): void;
+    /**
+     * Marks this annotation for the zod-annotate CLI, which writes its meta to a JSON file, as one
+     * array. Does nothing at runtime.
+     */
+    __generate_json__(options: {
+        /** The file to write. './' and '../' are relative to this file, the rest to the folder the CLI runs in. */
+        path: string;
+        /** Turns one meta into the object written for it; without it, each meta is written as it is. */
+        mapping?: (meta: z.output<Types["meta"]> & {
+            id: IdOf<Types>;
+        }) => Record<string, unknown>;
+        /** Writes the meta of this variant instead of the base. */
+        variant?: keyof Types["variants"] & string;
+    }): void;
+}
+/** An annotation whose variants are set. */
+export type AnnotationWithVariants<Types extends AnnotationTypes> = AnnotationBase<Types>;
+/** What `annotate` returns. */
+export interface Annotation<Types extends AnnotationTypes> extends AnnotationBase<Types> {
+    /**
+     * Sets every variant at once; a second call throws. It returns this same annotation, typed with
+     * the variant names, so use what it returns.
+     */
+    defineAllVariants<const Variants extends readonly VariantDefinition<Types["meta"], Types["fallback"], IdOf<Types>>[]>(variants: Variants & {
+        readonly [Index in keyof Variants as Index extends `${number}` ? Index : never]: OnlyKeptOverrides<Types, Variants[Index]>;
+    }): AnnotationWithVariants<Simplify<Omit<Types, "variants"> & {
+        variants: PicksByName<Variants>;
+    }>>;
+}
+/** What `annotate` takes. */
+export interface AnnotateOptions<Schema extends z.ZodObject, Meta extends z.ZodObject, Namespace extends string, Separator extends string, Fallback> {
+    /** The Zod schema being annotated; the root must be a `z.object()`. */
+    readonly schema: Schema;
+    /** The shape of the meta every id gets, as a Zod object schema. */
+    readonly meta: Meta;
+    /** The id of the annotation itself, and the start of every other id. */
+    readonly namespace: Namespace;
+    /** The string between the parts of an id; `'.'` by default. */
+    readonly separator?: Separator;
+    /**
+     * Used for any meta property that `defineMeta` leaves out for an id. A property with no fallback
+     * is required for every id.
+     */
+    readonly fallback?: Fallback & {
+        readonly [Key in Exclude<keyof Fallback, keyof Meta["shape"]>]: never;
+    };
+}
+export {};

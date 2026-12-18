@@ -1,0 +1,6 @@
+[
+  { "id": "user", "title": "Email only", "description": "Just enough to contact the user" },
+  { "id": "user.id", "title": "ID", "description": "The unique identifier for the user" },
+  { "id": "user.profile", "title": "Profile", "description": "The profile information of the user" },
+  { "id": "user.profile.email", "title": "Email", "description": "This is the only value that is required" }
+]

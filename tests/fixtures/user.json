@@ -1,0 +1,12 @@
+[
+  { "id": "user", "title": "User", "description": "A person using the app" },
+  { "id": "user.id", "title": "ID", "description": "The unique identifier for the user" },
+  { "id": "user.segment", "title": "Segment", "description": null },
+  { "id": "user.profile", "title": "Profile", "description": "The profile information of the user" },
+  { "id": "user.profile.name", "title": "Name", "description": null },
+  { "id": "user.profile.email", "title": "Email", "description": null },
+  { "id": "user.profile.age", "title": "Age", "description": null },
+  { "id": "user.profile.address", "title": "Address", "description": null },
+  { "id": "user.profile.address.city", "title": "City", "description": null },
+  { "id": "user.profile.address.country", "title": "Country", "description": null }
+]

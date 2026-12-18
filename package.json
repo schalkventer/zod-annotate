@@ -1,0 +1,83 @@
+{
+  "name": "zod-annotate",
+  "version": "0.1.0",
+  "description": "Titles, descriptions and other notes for every field of a Zod object schema, typed by id, with variants, mock data and generated docs.",
+  "keywords": [
+    "zod",
+    "schema",
+    "annotations",
+    "metadata",
+    "labels",
+    "documentation",
+    "markdown",
+    "mock",
+    "faker",
+    "typescript"
+  ],
+  "license": "MIT",
+  "author": "Schalk Venter",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": "^22.20.0 || >=24.8.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "dev": "tsdown --watch",
+    "build": "tsdown",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "validate": "publint --strict && attw --pack . --profile esm-only",
+    "prepublishOnly": "npm run check && npm run build && npm run validate"
+  },
+  "dependencies": {
+    "jiti": "^2.7.0"
+  },
+  "peerDependencies": {
+    "@faker-js/faker": "^10.0.0",
+    "zod": "^4.6.7",
+    "zod-schema-faker": "^3.0.1"
+  },
+  "peerDependenciesMeta": {
+    "@faker-js/faker": {
+      "optional": true
+    },
+    "zod-schema-faker": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.6",
+    "@faker-js/faker": "10.6.0",
+    "@types/node": "22.20.8",
+    "oxlint": "1.98.0",
+    "publint": "0.3.25",
+    "tsdown": "0.23.10",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "zod": "4.6.7",
+    "zod-schema-faker": "3.0.1"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./mock": {
+      "types": "./dist/mock.d.ts",
+      "default": "./dist/mock.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "zod-annotate": "./dist/cli.js"
+  }
+}

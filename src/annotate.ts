@@ -1,0 +1,362 @@
+import {
+  exactOptional,
+  nullable,
+  object,
+  optional,
+  safeParse,
+  ZodExactOptional,
+  ZodNullable,
+  ZodObject,
+  ZodOptional,
+  type z,
+} from "zod";
+import { collectFields, objectOf, type Field, type Fields } from "./fields";
+import { fail, GENERATE_HOOK, INTERNALS, isRecord, type GenerateCall, type Internals, type MetaRecord, type VariantView, type View } from "./internals";
+import type { AnnotateOptions, Annotation, FieldsOf, MetaInput } from "./types";
+
+type Values = Readonly<Record<string, unknown>>;
+
+interface Query {
+  readonly id?: string;
+  readonly depth?: number;
+  readonly parents?: boolean;
+}
+
+interface VariantOptions {
+  readonly variant: string;
+  readonly pick: readonly string[];
+  readonly meta: Values;
+  readonly overrides?: Values;
+}
+
+/**
+ * Attaches the text people see for each field, and notes for developers, to a Zod object schema.
+ *
+ * @example
+ * const annotation = annotate({
+ *   schema: z.object({ id: z.string() }),
+ *   meta: z.object({ title: z.string(), description: z.string().nullable() }),
+ *   namespace: 'user',
+ *   fallback: { description: null },
+ * });
+ *
+ * annotation.defineMeta({ title: { 'user': 'User', 'user.id': 'ID' } });
+ * annotation.getMeta('user.id'); // { id: 'user.id', title: 'ID', description: null }
+ */
+export function annotate<
+  Schema extends z.ZodObject,
+  Meta extends z.ZodObject,
+  const Namespace extends string,
+  const Separator extends string = ".",
+  const Fallback extends Partial<MetaInput<Meta>> = {},
+>(
+  options: AnnotateOptions<Schema, Meta, Namespace, Separator, Fallback>,
+): Annotation<{
+  schema: Schema;
+  meta: Meta;
+  namespace: Namespace;
+  separator: Separator;
+  fallback: keyof Fallback;
+  variants: {};
+  field: FieldsOf<Schema, Namespace, Separator>;
+}>;
+export function annotate(options: {
+  readonly schema: ZodObject;
+  readonly meta: ZodObject;
+  readonly namespace: string;
+  readonly separator?: string;
+  readonly fallback?: Values;
+}): unknown {
+  const { schema, meta, namespace, separator = ".", fallback = {} } = options;
+
+  if (!(schema instanceof ZodObject)) fail("schema must be a z.object()");
+  if (!(meta instanceof ZodObject)) fail("meta must be a z.object() that describes the meta of every id");
+  if (Object.hasOwn(meta.shape, "id")) fail('meta can\'t have a property called "id", since every meta gets its own id');
+  if (namespace === "") fail("namespace can't be empty");
+  if (separator === "") fail("separator can't be empty");
+  if (namespace.includes(separator)) fail(`the separator "${separator}" can't appear in the namespace "${namespace}"`);
+
+  const fields = collectFields(schema, namespace, separator);
+
+  const properties = Object.keys(meta.shape);
+
+  checkProperties(fallback, "fallback");
+  for (const [property, value] of Object.entries(fallback)) checkValue(property, value, "fallback");
+
+  let definition: Values = {};
+  let variants: ReadonlyMap<string, VariantView & { readonly meta: MetaRecord }> | undefined;
+
+  function checkProperties(values: Values, where: string): void {
+    const unknown = Object.keys(values).find((property) => !properties.includes(property));
+
+    if (unknown !== undefined) fail(`${where} sets "${unknown}", which is not a property of meta`);
+  }
+
+  function checkValue(property: string, value: unknown, where: string): void {
+    const schemaOfProperty = meta.shape[property];
+    const result = schemaOfProperty ? safeParse(schemaOfProperty, value) : undefined;
+
+    if (result?.error) fail(`${where} has an invalid "${property}": ${describeIssues(result.error)}`);
+  }
+
+  /** One meta, checked against the meta schema. `valueOf` gives undefined for what it leaves to the fallback. */
+  function createMeta(id: string, where: string, valueOf: (property: string) => unknown): MetaRecord {
+    const values: Record<string, unknown> = {};
+
+    for (const property of properties) {
+      const value = valueOf(property);
+
+      values[property] = value === undefined ? fallback[property] : value;
+    }
+
+    const result = meta.safeParse(values);
+
+    if (!result.success) fail(`${where} is incomplete or invalid: ${describeIssues(result.error)}`);
+
+    return { id, ...result.data };
+  }
+
+  function metaFrom(id: string, ...layers: readonly Values[]): MetaRecord {
+    return createMeta(id, `the meta of "${id}"`, (property) => {
+      for (const layer of layers) {
+        const value = valueIn(layer[property], id);
+
+        if (value !== undefined) return value;
+      }
+    });
+  }
+
+  const base: View = { fields, metaOf: (id) => metaFrom(id, definition) };
+
+  function createVariant({ variant: name, pick, meta: own, overrides = {} }: VariantOptions) {
+    const where = `the variant "${name}"`;
+
+    for (const id of pick) fieldAt(fields, id);
+
+    checkProperties(own, `the meta of ${where}`);
+    checkProperties(overrides, `overrides of ${where}`);
+
+    const kept = new Set<string>([namespace]);
+
+    for (const { id } of fields.values()) {
+      const isKept = pick.some(
+        (picked) => id === picked || id.startsWith(picked + separator) || picked.startsWith(id + separator),
+      );
+
+      if (isKept) kept.add(id);
+    }
+
+    const overridden = new Set<string>();
+
+    for (const [property, values] of Object.entries(overrides)) {
+      for (const [id, value] of entriesOf(values)) {
+        if (id === namespace) fail(`overrides of ${where} can't name "${id}": its meta comes from the variant itself`);
+        if (!kept.has(id)) fail(`overrides of ${where} name "${id}", which it does not pick`);
+        if (value === undefined) continue;
+
+        checkValue(property, value, `the override of "${id}" in ${where}`);
+        overridden.add(id);
+      }
+    }
+
+    const keptFields = collectFields(trim(schema, namespace), namespace, separator);
+    const variantMeta = createMeta(name, `the meta of ${where}`, (property) => own[property]);
+
+    /** The schema with only the kept ids; whatever is kept whole stays the schema it was. */
+    function trim(whole: ZodObject, id: string): ZodObject {
+      if (isWhole(id)) return whole;
+
+      const shape: Record<string, z.core.$ZodType> = {};
+
+      for (const [key, child] of Object.entries(whole.shape)) {
+        const childId = id + separator + key;
+
+        if (kept.has(childId)) shape[key] = trimChild(child, childId);
+      }
+
+      const trimmed: ZodObject = object(shape);
+      const { catchall } = whole.def;
+
+      return catchall ? trimmed.catchall(catchall) : trimmed;
+    }
+
+    function isWhole(id: string): boolean {
+      return [...fields.keys()].every((other) => !other.startsWith(id + separator) || kept.has(other));
+    }
+
+    function trimChild(child: z.core.$ZodType, id: string): z.core.$ZodType {
+      if (objectOf(child) === undefined || isWhole(id)) return child;
+      if (child instanceof ZodObject) return trim(child, id);
+      if (child instanceof ZodNullable) return nullable(trimChild(child.unwrap(), id));
+      if (child instanceof ZodExactOptional) return exactOptional(trimChild(child.unwrap(), id));
+      if (child instanceof ZodOptional) return optional(trimChild(child.unwrap(), id));
+
+      return child;
+    }
+
+    return {
+      meta: variantMeta,
+      fields: keptFields,
+      overridden: [...keptFields.keys()].filter((id) => overridden.has(id)),
+      metaOf: (id: string) => (id === namespace ? { ...variantMeta, id: namespace } : metaFrom(id, overrides, definition)),
+    };
+  }
+
+  function variantAt(name: string) {
+    const variant = variants?.get(name);
+
+    return variant ?? fail(`"${name}" is not a variant of "${namespace}"`);
+  }
+
+  const internals: Internals = {
+    namespace,
+    base,
+    get variants() {
+      return variants ?? new Map<string, VariantView>();
+    },
+  };
+
+  const annotation = {
+    ...createReader(base, namespace, separator),
+    [INTERNALS]: internals,
+
+    defineMeta(next: Values): void {
+      checkProperties(next, "defineMeta");
+
+      for (const [property, values] of Object.entries(next)) {
+        const unknown = entriesOf(values).find(([id]) => !fields.has(id));
+
+        if (unknown) fail(`defineMeta sets "${property}" for "${unknown[0]}", which is not an id of "${namespace}"`);
+      }
+
+      for (const id of fields.keys()) metaFrom(id, next);
+
+      definition = next;
+    },
+
+    defineAllVariants(definitions: readonly VariantOptions[]): unknown {
+      if (variants) fail(`the variants of "${namespace}" are already defined; pass all of them in one call`);
+
+      const defined = new Map<string, ReturnType<typeof createVariant>>();
+
+      for (const options of definitions) {
+        if (defined.has(options.variant)) fail(`"${namespace}" has two variants called "${options.variant}"`);
+
+        defined.set(options.variant, createVariant(options));
+      }
+
+      variants = defined;
+
+      return annotation;
+    },
+
+    variant: (name: string) => createReader(variantAt(name), namespace, separator),
+
+    getVariant: (name?: string) =>
+      name === undefined
+        ? [...(variants?.values() ?? [])].map((variant) => ({ ...variant.meta }))
+        : { ...variantAt(name).meta },
+
+    __generate_md__(options: unknown): void {
+      generate({ format: "md", annotation: internals, options, method: annotation.__generate_md__ });
+    },
+
+    __generate_json__(options: unknown): void {
+      generate({ format: "json", annotation: internals, options, method: annotation.__generate_json__ });
+    },
+  };
+
+  return annotation;
+}
+
+/** The methods an annotation and its variants share, over the ids in `view`. */
+function createReader(view: View, namespace: string, separator: string) {
+  const { fields, metaOf } = view;
+
+  function below(id: string, depth: number, parents: boolean): Field[] {
+    const from = fieldAt(fields, id);
+
+    if (!Number.isInteger(depth) || depth < 0) fail(`depth must be 0 or a positive whole number, not ${depth}`);
+
+    return [...fields.values()].filter(
+      (field) =>
+        field.id.startsWith(id + separator) &&
+        field.path.length === from.path.length + depth &&
+        (parents || !field.parent),
+    );
+  }
+
+  return {
+    getMeta(query: string | Query = {}): MetaRecord | MetaRecord[] {
+      const { id, depth, parents = false } = typeof query === "string" ? { id: query } : query;
+
+      if (id === undefined && depth === undefined) {
+        return [...fields.values()].filter((field) => parents || !field.parent).map((field) => metaOf(field.id));
+      }
+
+      const from = id ?? namespace;
+
+      return depth === undefined || depth === 0
+        ? metaOf(fieldAt(fields, from).id)
+        : below(from, depth, parents).map((field) => metaOf(field.id));
+    },
+
+    getSchema(query: string | Query = {}): z.core.$ZodType | z.core.$ZodType[] {
+      const { id = namespace, depth, parents = false } = typeof query === "string" ? { id: query } : query;
+
+      return depth === undefined || depth === 0
+        ? fieldAt(fields, id).schema
+        : below(id, depth, parents).map((field) => field.schema);
+    },
+
+    getValue({ data, id, strict = true }: { data: unknown; id: string; strict?: boolean }): unknown {
+      let value = data;
+
+      for (const key of fieldAt(fields, id).path) {
+        if (!isRecord(value)) return strict ? failMissing(id) : null;
+
+        value = value[key];
+      }
+
+      return value;
+    },
+
+    setValue({ data, id, value, strict = true }: { data: unknown; id: string; value: unknown; strict?: boolean }): unknown {
+      const replace = (current: unknown, [key, ...rest]: readonly string[], exists: boolean): unknown => {
+        if (key === undefined) return typeof value === "function" ? value(exists ? current : null) : value;
+        if (isRecord(current)) return { ...current, [key]: replace(current[key], rest, exists) };
+
+        return strict ? failMissing(id) : { [key]: replace(undefined, rest, false) };
+      };
+
+      return replace(data, fieldAt(fields, id).path, true);
+    },
+  };
+}
+
+/** Hands a call to the zod-annotate CLI, if that is what is running this file. */
+function generate(call: GenerateCall): void {
+  const hook: unknown = Reflect.get(globalThis, GENERATE_HOOK);
+
+  if (typeof hook === "function") hook(call);
+}
+
+function fieldAt(fields: Fields, id: string): Field {
+  return fields.get(id) ?? fail(`"${id}" is not one of these ids: ${[...fields.keys()].join(", ")}`);
+}
+
+function entriesOf(values: unknown): [string, unknown][] {
+  return isRecord(values) ? Object.entries(values) : [];
+}
+
+function valueIn(values: unknown, id: string): unknown {
+  return isRecord(values) && Object.hasOwn(values, id) ? values[id] : undefined;
+}
+
+function describeIssues(error: z.core.$ZodError): string {
+  return error.issues.map(({ path, message }) => (path.length > 0 ? `${path.join(".")}: ${message}` : message)).join("; ");
+}
+
+function failMissing(id: string): never {
+  return fail(`"${id}" has no value here, since one of its parents is missing; pass strict: false to allow that`);
+}
