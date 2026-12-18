@@ -1,6 +1,6 @@
 import type { Field } from "./fields";
-import { fail, isRecord, type Internals, type MetaRecord } from "./internals";
-import { printSchema } from "./print";
+import { fail, isRecord, type Example, type Internals, type MetaRecord } from "./internals";
+import { printJson, printSchema } from "./print";
 
 interface Text {
   readonly title: string;
@@ -11,14 +11,16 @@ export interface MarkdownOptions {
   readonly mapping: (meta: MetaRecord) => unknown;
   readonly frontmatter?: Readonly<Record<string, unknown>> | undefined;
   readonly toc?: boolean | undefined;
+  /** The mocks to show above the structure, if there are any. */
+  readonly examples?: readonly Example[] | undefined;
 }
 
 const DEEPEST_HEADING = 6;
 
-/** An annotation as a markdown file: its structure, then its variants. */
+/** An annotation as a markdown file: its examples, its structure, then its variants. */
 export function renderMarkdown(
   { namespace, base, variants }: Internals,
-  { mapping, frontmatter, toc = false }: MarkdownOptions,
+  { mapping, frontmatter, toc = false, examples = [] }: MarkdownOptions,
 ): string {
   const blocks: string[] = [];
   const links: string[] = [];
@@ -45,12 +47,20 @@ export function renderMarkdown(
 
     addHeading(level, title, depth);
     blocks.push(`\`${field.id}\``, ...description);
-    if (!field.parent) blocks.push(codeBlock(printSchema(field.schema)));
+    if (!field.parent) blocks.push(codeBlock(printSchema(field.schema), "ts"));
   }
 
   const root = textOf(base.metaOf(namespace));
 
   addHeading(1, root.title);
+
+  if (examples.length > 0) addHeading(2, "Examples", 0);
+
+  for (const example of examples) {
+    addHeading(3, oneLine(example.name), 1);
+    blocks.push(...exampleBlocks(example));
+  }
+
   addHeading(2, "Structure", 0);
   blocks.push(`\`${namespace}\``, ...root.description);
 
@@ -82,6 +92,20 @@ export function renderMarkdown(
   return `${[...top, ...(toc ? [links.join("\n")] : []), ...rest].join("\n\n")}\n`;
 }
 
+/** Mocks as a markdown file of their own, for an annotation that has none. */
+export function renderExamples(namespace: string, examples: readonly Example[]): string {
+  const blocks = examples.flatMap((example) => [`## ${oneLine(example.name)}`, ...exampleBlocks(example)]);
+
+  return `${["# Examples", `\`${namespace}\``, ...blocks].join("\n\n")}\n`;
+}
+
+/** What goes under the name of a mock. */
+function exampleBlocks({ variant, value }: Example): string[] {
+  const code = codeBlock(printJson(value), "json");
+
+  return variant === undefined ? [code] : [`Variant: \`${variant}\``, code];
+}
+
 /** What a mapping returned, checked, since a JavaScript file has no types to check it. */
 function readText(text: unknown, id: string): Text {
   if (!isRecord(text) || typeof text["title"] !== "string") return fail(`the mapping gives no title for "${id}"`);
@@ -92,7 +116,12 @@ function readText(text: unknown, id: string): Text {
     return fail(`the mapping gives a description for "${id}" that is not an array of strings`);
   }
 
-  return { title: title.replace(/\s+/g, " ").trim(), description };
+  return { title: oneLine(title), description };
+}
+
+/** Text that fits in a heading. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 /** Anchors as GitHub makes them: a title that comes back gets a number. */
@@ -119,11 +148,11 @@ function createAnchors(): (title: string) => string {
   };
 }
 
-function codeBlock(code: string): string {
+function codeBlock(code: string, language: string): string {
   const longest = Math.max(2, ...[...code.matchAll(/`+/g)].map(([ticks]) => ticks.length));
   const fence = "`".repeat(longest + 1);
 
-  return `${fence}ts\n${code}\n${fence}`;
+  return `${fence}${language}\n${code}\n${fence}`;
 }
 
 /** An object as block YAML, one line per value, each ending in a line break. */

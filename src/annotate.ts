@@ -11,7 +11,7 @@ import {
   type z,
 } from "zod";
 import { collectFields, objectOf, type Field, type Fields } from "./fields";
-import { fail, GENERATE_HOOK, INTERNALS, isRecord, type GenerateCall, type Internals, type MetaRecord, type VariantView, type View } from "./internals";
+import { fail, handToCli, INTERNALS, isRecord, type Internals, type MetaRecord, type VariantView, type View } from "./internals";
 import type { AnnotateOptions, Annotation, FieldsOf, MetaInput } from "./types";
 
 type Values = Readonly<Record<string, unknown>>;
@@ -258,11 +258,11 @@ export function annotate(options: {
         : { ...variantAt(name).meta },
 
     __generate_md__(options: unknown): void {
-      generate({ format: "md", annotation: internals, options, method: annotation.__generate_md__ });
+      handToCli({ format: "md", annotation: internals, options, method: annotation.__generate_md__ });
     },
 
     __generate_json__(options: unknown): void {
-      generate({ format: "json", annotation: internals, options, method: annotation.__generate_json__ });
+      handToCli({ format: "json", annotation: internals, options, method: annotation.__generate_json__ });
     },
   };
 
@@ -332,13 +332,6 @@ function createReader(view: View, namespace: string, separator: string) {
       return replace(data, fieldAt(fields, id).path, true);
     },
   };
-}
-
-/** Hands a call to the zod-annotate CLI, if that is what is running this file. */
-function generate(call: GenerateCall): void {
-  const hook: unknown = Reflect.get(globalThis, GENERATE_HOOK);
-
-  if (typeof hook === "function") hook(call);
 }
 
 function fieldAt(fields: Fields, id: string): Field {

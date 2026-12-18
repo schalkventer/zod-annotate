@@ -38,7 +38,27 @@ export interface GenerateCall {
   readonly annotation: Internals;
   readonly options: unknown;
   /** The method that was called, so the CLI can tell from the stack which file called it. */
-  readonly method: (options: unknown) => void;
+  readonly method: (options: never) => void;
+  /**
+   * Set when the call was made on the mocks of the annotation: makes what to write, one mock for
+   * json and all of them for md. It comes with the call, so the CLI never imports Faker itself.
+   */
+  readonly examples?: () => readonly Example[];
+}
+
+/** One mock, as the CLI writes it. */
+export interface Example {
+  readonly name: string;
+  /** The variant that the mock was defined on, if it is not one of the base. */
+  readonly variant?: string;
+  readonly value: unknown;
+}
+
+/** Hands a call to the zod-annotate CLI, if that is what is running this file. */
+export function handToCli(call: GenerateCall): void {
+  const hook: unknown = Reflect.get(globalThis, GENERATE_HOOK);
+
+  if (typeof hook === "function") hook(call);
 }
 
 export function fail(message: string): never {

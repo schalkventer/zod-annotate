@@ -4,7 +4,7 @@ import { z } from "zod";
 import { annotate, type AnnotationId } from "zod-annotate";
 import { defineMocks } from "zod-annotate/mock";
 import { withVariants } from "./fixtures/user";
-import { userMocks } from "./fixtures/user.mock";
+import { emailOnlyMocks, userMocks } from "./fixtures/user.mock";
 
 const Title = z.object({ title: z.string() });
 const NoMeta = z.object({});
@@ -234,12 +234,25 @@ describe("variants", () => {
   });
 });
 
-describe("defineMocks", () => {
+describe("config", () => {
   it("gives the mocks of the example", () => {
     expect(userMocks.mock("empty", 42)).toEqual({ ...userMocks.mock("default", 42), profile: null });
-    expect(userMocks.variant("email-only").mock("gmail").profile).toEqual({ email: "info@gmail.com" });
-    expectTypeOf(userMocks.mock).parameter(0).toEqualTypeOf<"default" | "empty" | undefined>();
-    expectTypeOf(userMocks.variant<"email-only">).returns.toHaveProperty("mock").parameter(0).toEqualTypeOf<
+    expect(userMocks.mock("cape-town").profile?.address.city).toBe("Cape Town");
+    expect(emailOnlyMocks.mock("gmail").profile).toEqual({ email: "info@gmail.com" });
+  });
+});
+
+describe("defineMocks", () => {
+  it("types its mocks by the names it was given, those of a variant included", () => {
+    const mocks = defineMocks(withVariants, {
+      mocks: { empty: (x) => ({ ...x, profile: null }) },
+      variants: { "email-only": { gmail: (x) => ({ ...x, profile: { email: "info@gmail.com" } }) } },
+    });
+
+    expect(mocks.mock("empty", 42)).toEqual({ ...mocks.mock("default", 42), profile: null });
+    expect(mocks.variant("email-only").mock("gmail").profile).toEqual({ email: "info@gmail.com" });
+    expectTypeOf(mocks.mock).parameter(0).toEqualTypeOf<"default" | "empty" | undefined>();
+    expectTypeOf(mocks.variant<"email-only">).returns.toHaveProperty("mock").parameter(0).toEqualTypeOf<
       "default" | "empty" | "gmail" | undefined
     >();
   });

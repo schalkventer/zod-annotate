@@ -5,8 +5,9 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createJiti } from "jiti";
-import { fail, GENERATE_HOOK, isRecord, type GenerateCall, type MetaRecord } from "./internals";
-import { renderMarkdown } from "./markdown";
+import { fail, GENERATE_HOOK, isRecord, type Example, type GenerateCall, type MetaRecord } from "./internals";
+import { renderExamples, renderMarkdown } from "./markdown";
+import { printJson } from "./print";
 
 const USAGE = `Usage: zod-annotate <folder> [--glob <pattern>]...
 
@@ -196,16 +197,57 @@ function describeFailure(file: string, error: unknown): string {
   return `Could not import ${display(file)}\n${message}${hint}`;
 }
 
+/** A file to write. */
+interface Output {
+  readonly target: string;
+  readonly content: string;
+}
+
+/** The calls that add mocks to the markdown an annotation already has, by that annotation. */
+function findAddedMocks(calls: readonly Registered[]): ReadonlyMap<Registered["annotation"], Registered> {
+  const documented = new Set(calls.filter((call) => call.format === "md" && !call.examples).map((call) => call.annotation));
+  const added = new Map<Registered["annotation"], Registered>();
+
+  for (const call of calls) {
+    if (call.format !== "md" || !call.examples || !documented.has(call.annotation)) continue;
+
+    const first = added.get(call.annotation);
+
+    if (first) {
+      fail(
+        `Two calls add mocks to the markdown of "${call.annotation.namespace}", in ${display(first.file)} and ${display(call.file)}. ` +
+          "Define all of them on what one config() returns, and call __generate_md__ on it once.",
+      );
+    }
+
+    added.set(call.annotation, call);
+  }
+
+  return added;
+}
+
 /** The file a call writes and what goes in it, as the annotation stands once every file has been imported. */
-function renderCall({ format, annotation, options, file }: Registered): { target: string; content: string } {
+function renderCall({ format, annotation, options, file, examples }: Registered, addedMocks: Registered | undefined): Output {
   const method = `__generate_${format}__`;
 
   if (!isRecord(options) || typeof options["path"] !== "string" || options["path"] === "") {
-    return fail(`${method} in ${display(file)} needs a path`);
+    return fail(
+      examples && format === "md"
+        ? `${method} in ${display(file)} needs a path, since "${annotation.namespace}" has no markdown to add its mocks to`
+        : `${method} in ${display(file)} needs a path`,
+    );
   }
 
   const { path: to, mapping, frontmatter, toc, variant } = options;
   const target = path.join(/^\.\.?[\\/]/.test(to) ? path.dirname(file) : process.cwd(), to);
+
+  if (examples) {
+    const made = createExamples({ examples, file }, target);
+
+    return { target, content: format === "md" ? renderExamples(annotation.namespace, made) : `${printJson(made[0]?.value)}\n` };
+  }
+
+  const added = format === "md" && addedMocks ? createExamples(addedMocks, target) : [];
 
   try {
     if (mapping !== undefined && typeof mapping !== "function") fail("mapping must be a function");
@@ -221,11 +263,24 @@ function renderCall({ format, annotation, options, file }: Registered): { target
 
     return {
       target,
-      content: renderMarkdown(annotation, { mapping: (meta) => mapping(meta), frontmatter, toc: toc === true }),
+      content: renderMarkdown(annotation, { mapping: (meta) => mapping(meta), frontmatter, toc: toc === true, examples: added }),
     };
   } catch (error) {
-    throw new Error(`Could not generate ${display(target)}, from ${display(file)}\n${messageOf(error)}`, { cause: error });
+    throw failedToGenerate(target, file, error);
   }
+}
+
+/** The mocks of a call. An error in one names the file the mocks are in, also when they go in the markdown of another. */
+function createExamples({ examples, file }: Pick<Registered, "examples" | "file">, target: string): readonly Example[] {
+  try {
+    return examples?.() ?? [];
+  } catch (error) {
+    throw failedToGenerate(target, file, error);
+  }
+}
+
+function failedToGenerate(target: string, file: string, error: unknown): Error {
+  return new Error(`Could not generate ${display(target)}, from ${display(file)}\n${messageOf(error)}`, { cause: error });
 }
 
 /** Every meta of an annotation or of one of its variants, as a JSON array with one meta per line. */
@@ -292,11 +347,16 @@ async function main(): Promise<void> {
   if (!isFolder) throw new Error(`${folderArgument} is not a folder`);
 
   const calls = await collectCalls(await findFiles(folder, values.glob), folder);
-  const outputs = new Map<string, { target: string; content: string }>();
+  const addedMocks = findAddedMocks(calls);
+  const outputs = new Map<string, Output>();
 
   // every file is rendered before any is written, so an error leaves nothing half done
   for (const call of calls) {
-    const output = renderCall(call);
+    const mocks = addedMocks.get(call.annotation);
+
+    if (mocks === call) continue;
+
+    const output = renderCall(call, mocks);
     const key = process.platform === "win32" || process.platform === "darwin" ? output.target.toLowerCase() : output.target;
 
     if (outputs.has(key)) throw new Error(`Two calls write ${display(output.target)}, the second one in ${display(call.file)}`);

@@ -29,7 +29,9 @@ describe("zod-annotate CLI", () => {
       compilerOptions: {
         paths: {
           "zod-annotate": [path.join(root, "src/index.ts")],
+          "zod-annotate/mock": [path.join(root, "src/mock.ts")],
           "zod": [path.join(root, "node_modules/zod/index.js")],
+          "@faker-js/faker": [path.join(root, "node_modules/@faker-js/faker/dist/index.js")],
           "@/*": ["./src/*"],
         },
       },
@@ -68,6 +70,69 @@ describe("zod-annotate CLI", () => {
     expect(read("src/user.md")).toBe(fixture("user.md"));
     expect(read("docs/user.json")).toBe(fixture("user.json"));
     expect(read("docs/user-email-only.json")).toBe(fixture("user-email-only.json"));
+  });
+
+  it("adds the mocks of the example to its markdown, above the structure, and writes single ones as JSON", () => {
+    for (const file of ["user.ts", "user.mock.ts"]) {
+      cpSync(path.join(root, "tests/fixtures", file), path.join(project, "src", file), { recursive: true });
+    }
+
+    expect(run("src")).toMatchObject({ status: 0, stderr: "" });
+
+    const markdown = read("src/user.md");
+
+    expect(markdown).toContain(`\n\n${fixture("user-examples.md")}\n## Structure\n`);
+    // all the rest is as it is without the mocks, apart from the links in the table of contents
+    expect(markdown.slice(markdown.indexOf("## Structure"))).toBe(fixture("user.md").slice(fixture("user.md").indexOf("## Structure")));
+    expect(read("docs/user-mock.json")).toBe(fixture("user-mock.json"));
+    expect(read("docs/user-gmail-mock.json")).toBe(fixture("user-gmail-mock.json"));
+  });
+
+  /** A file with the mocks of the annotation in `./a`. */
+  const mocked = (rest: string) => `
+    import { config } from 'zod-annotate/mock';
+    import { annotation } from './a';
+    const mocks = config(annotation).defineMock({ id: 'other', mock: () => ({ id: 'other-id' }) });
+    ${rest}
+  `;
+  const exported = (call: string) => annotated("a", call).replace("const annotation", "export const annotation");
+  const markdownTo = (file: string) => `__generate_md__({ path: '${file}', mapping: ({ title }) => ({ title, description: [] }) })`;
+
+  it("adds mocks to every markdown file of their annotation, and to no other", () => {
+    write("src/a.ts", exported(`${markdownTo("./one.md")}; annotation.${markdownTo("./two.md")}`));
+    write("src/b.ts", annotated("b", markdownTo("./b.md")));
+    write("src/a.mock.ts", mocked("mocks.__generate_md__({ path: './unused.md' });"));
+
+    expect(run("src")).toMatchObject({ status: 0, stderr: "" });
+    expect(["one", "two", "b"].map((name) => read(`src/${name}.md`).includes("### other"))).toEqual([true, true, false]);
+    expect(has("src/unused.md")).toBe(false);
+  });
+
+  it("writes mocks to a file of their own when their annotation has no markdown, which needs a path", () => {
+    write("src/a.ts", exported("getSchema()"));
+    write("src/a.mock.ts", mocked("mocks.__generate_md__({ path: './a-mocks.md' });"));
+
+    expect(run("src")).toMatchObject({ status: 0, stderr: "" });
+    expect(read("src/a-mocks.md")).toMatch(/^# Examples\n\n`a`\n\n## default\n[^]+\n## other\n\n```json\n\{\n  "id": "other-id"\n\}\n```\n$/);
+
+    write("src/a.mock.ts", mocked("mocks.__generate_md__();"));
+
+    expect(run("src")).toMatchObject({ status: 1, stderr: expect.stringContaining('src/a.mock.ts needs a path, since "a" has no markdown') });
+  });
+
+  it("fails for a mock that breaks the schema, naming its file, and for two calls that add mocks to one markdown", () => {
+    write("src/a.ts", exported(markdownTo("./a.md")));
+    write("src/a.mock.ts", mocked("mocks.defineMock({ id: 'broken', mock: () => ({ id: 1 }) as any }).__generate_md__();"));
+
+    const broken = run("src");
+
+    expect(broken.status).toBe(1);
+    expect(broken.stderr).toContain('Could not generate src/a.md, from src/a.mock.ts\nthe mock "broken" of "a"');
+
+    write("src/a.mock.ts", mocked("mocks.__generate_md__(); config(annotation).__generate_md__();"));
+
+    expect(run("src")).toMatchObject({ status: 1, stderr: expect.stringContaining('Two calls add mocks to the markdown of "a"') });
+    expect(has("src/a.md")).toBe(false);
   });
 
   it("scans every kind of script file, and skips node_modules, build output and test files", () => {

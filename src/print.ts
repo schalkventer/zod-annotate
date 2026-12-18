@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+/** A value as indented JSON. What JSON has no form for is written as the closest thing it has, such as a string for a bigint. */
+export function printJson(value: unknown): string {
+  const toJson = (_key: string, child: unknown) => {
+    if (typeof child === "bigint") return String(child);
+
+    return child instanceof Map || child instanceof Set ? [...child] : child;
+  };
+
+  return JSON.stringify(value, toJson, 2) ?? "null";
+}
+
 /** Writes a Zod schema back as the code that makes it, as far as Zod tells what it was made of. */
 export function printSchema(schema: z.core.$ZodType, parents: readonly unknown[] = []): string {
   if (parents.includes(schema)) return "/* recursive */";

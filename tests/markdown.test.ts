@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { annotate } from "zod-annotate";
 import { INTERNALS } from "../src/internals";
-import { renderMarkdown, type MarkdownOptions } from "../src/markdown";
-import { printSchema } from "../src/print";
+import { renderExamples, renderMarkdown, type MarkdownOptions } from "../src/markdown";
+import { printJson, printSchema } from "../src/print";
 
 describe("printSchema", () => {
   it.each([
@@ -63,6 +63,14 @@ describe("printSchema", () => {
   });
 });
 
+describe("printJson", () => {
+  it("writes what JSON has no form for as the closest thing it has", () => {
+    const value = { on: new Date("2026-01-01"), size: 10n, tags: new Set(["a"]), byId: new Map([["b", 1n]]), left: undefined };
+
+    expect(JSON.parse(printJson(value))).toEqual({ on: "2026-01-01T00:00:00.000Z", size: "10", tags: ["a"], byId: [["b", "1"]] });
+  });
+});
+
 describe("renderMarkdown", () => {
   const annotation = annotate({
     namespace: "a",
@@ -91,6 +99,21 @@ describe("renderMarkdown", () => {
     expect(render()).not.toContain("## Variants");
   });
 
+  it("writes examples above the structure, with links to them, and counts their anchors first", () => {
+    const examples = [{ name: "b", value: { same: "```" } }, { name: "b", variant: "v", value: {} }];
+    const markdown = render({ examples, toc: true });
+
+    expect(markdown).toContain("- [Examples](#examples)\n  - [b](#b)\n  - [b](#b-1)\n- [Structure](#structure)\n  - [B](#b-2)\n");
+    expect(markdown).toContain(
+      '\n\n## Examples\n\n### b\n\n````json\n{\n  "same": "```"\n}\n````\n\n### b\n\nVariant: `v`\n\n```json\n{}\n```\n\n## Structure\n',
+    );
+    expect(render({ examples: [] })).not.toContain("## Examples");
+  });
+
+  it("writes examples as a file of their own", () => {
+    expect(renderExamples("a", [{ name: "default", value: { b: 1 } }])).toBe('# Examples\n\n`a`\n\n## default\n\n```json\n{\n  "b": 1\n}\n```\n');
+  });
+
   it("writes front matter as YAML, with quotes only where a value needs them", () => {
     const frontmatter = { title: "Users: all", plain: "two words", off: "no", order: 2, draft: false, none: null, left: undefined, tags: ["a", "#b"], nested: { deep: { er: "x" } }, empty: [] };
 
@@ -105,7 +128,7 @@ describe("renderMarkdown", () => {
 });
 
 describe("README.md", () => {
-  it.each(["user.ts", "user.mock.ts", "user.md", "user.json", "user-email-only.json"])("shows tests/fixtures/%s as it is", (name) => {
+  it.each(["user.ts", "user.mock.ts", "user.md", "user.json", "user-email-only.json", "user-examples.md", "user-mock.json", "user-gmail-mock.json"])("shows tests/fixtures/%s as it is", (name) => {
     const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 
     expect(read("../README.md")).toContain(read(`./fixtures/${name}`));
