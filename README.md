@@ -17,8 +17,6 @@
   + [`zod-annotate <folder> [--glob <pattern>]...`](#zod-annotate-folder---glob-pattern)
 + [Good to know](#good-to-know)
 + [Releasing](#releasing)
-  + [The first release](#the-first-release)
-  + [Every release after that](#every-release-after-that)
 + [License](#license)
 
 ## Installation
@@ -825,16 +823,6 @@ write the same file.
   create elements when they load, such as a meta with JSX in it.
 
 ## Releasing
-
-### The first release
-
-
-1. Publish the next version within 2 days, as below. A trusted publisher that
-   has not been used by then expires, and has to be made again.
-2. After that, under **Settings → Publishing access**, choose **Require
-   two-factor authentication and disallow tokens**.
-
-### Every release after that
 
 ```sh
 npm version patch # or minor, or major: updates package.json, commits and tags
