@@ -2,7 +2,7 @@
 
 **A helper library for turning [Zod metadata](https://zod.dev/metadata) into a
 first-class, single source of truth that can be used directly by you users,
-documentation, mocking, testing and even external services.
+documentation, mocking, testing and even external services.**
 
 ## Contents
 
