@@ -74,7 +74,25 @@ import { z } from "zod";
 import { annotate } from "zod-annotate";
 import { useState } from "react";
 
+const annotation = annotate({
+  schema: z.object({
+    id: z.number(),
+    email: z.email(),
+  }),
 
+  meta: z.object({
+    title: z.string(),
+    description: z.string().nullable(),
+    notes: z.array(z.string()),
+  }),
+
+  namespace: "user",
+
+  fallback: {
+    description: null,
+    notes: [],
+  },
+});
 
 annotation.defineMeta({
   title: {
