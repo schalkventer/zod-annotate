@@ -41,11 +41,9 @@ The `zod-annotate` package lets you attach human-readable metadata, such as titl
 
 You give annotate() three things:
 
-- `schema`: your Zod object schema. The root must be a z.object().
-- `meta`: a Zod schema describing what metadata each field carries.
-- `namespace`: a root name like "user".
-
-From these it gives every field a dotted id: `user`, `user.profile`, `user.profile.email`, and so on. The ids are strongly typed as literal unions, so a typo is a compile error. Fields holding a nested `z.object()` are parents. Everything else, including arrays, is a leaf.
+- `schema`: The actual z.object() you want to annotate.
+- `meta`: The actual annotation metadata each field carries.
+- `namespace`: A unique name to distinguish this annotation set from others.
 
 ## Installation
 
@@ -76,25 +74,7 @@ import { z } from "zod";
 import { annotate } from "zod-annotate";
 import { useState } from "react";
 
-const annotation = annotate({
-  schema: z.object({
-    id: z.number(),
-    email: z.email(),
-  }),
 
-  meta: z.object({
-    title: z.string(),
-    description: z.string().nullable(),
-    notes: z.array(z.string()),
-  }),
-
-  namespace: "user",
-
-  fallback: {
-    description: null,
-    notes: [],
-  },
-});
 
 annotation.defineMeta({
   title: {
