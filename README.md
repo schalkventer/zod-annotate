@@ -37,7 +37,7 @@ Explain the following tool: https://github.com/schalkventer/zod-annotate/blob/ma
 
 ## Overview
 
-zod-annotate lets you attach human-readable metadata, such as titles and descriptions, to every field of a Zod schema. That one annotated schema then feeds your UI labels, form validation, mock data and generated docs, so you don't keep the same information in several places.
+The `zod-annotate` package lets you attach human-readable metadata, such as titles and descriptions, to every field of a Zod schema. That one annotated schema then feeds your UI labels, form validation, mock data and generated docs, so you don't keep the same information in several places.
 
 You give annotate() three things:
 
