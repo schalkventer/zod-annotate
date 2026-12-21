@@ -1,7 +1,7 @@
 import { base as baseLocale, en, Faker, faker } from "@faker-js/faker";
 import { safeParse, ZodAny, ZodArray, ZodCatch, ZodDefault, ZodIntersection, ZodNonOptional, ZodNull, ZodObject, ZodPrefault, ZodReadonly, ZodUndefined, ZodUnion, ZodUnknown, type z } from "zod";
 import { fake, seed as seedSchemaFaker, setFaker } from "zod-schema-faker/v4";
-import { isOptionalOrNullable, objectOf } from "./fields";
+import { isOptionalOrNullable, objectOf, trimObject } from "./fields";
 import { singular, valuesForName } from "./generators";
 import { fail, handToCli, INTERNALS, isRecord, type Example, type Internals, type View } from "./internals";
 import type { AnyAnnotation, SchemaOfVariant, TypesOf } from "./types";
@@ -423,22 +423,6 @@ function fakeFrom(schema: z.core.$ZodType): unknown {
     // a mock named 'default' can still fill it in; if none does, the check of the whole mock names the field
     return undefined;
   }
-}
-
-/** Keeps only the fields a variant holds; a parent that is null stays null. */
-function trimObject(value: Record<string, unknown>, { shape }: ZodObject): Record<string, unknown> {
-  const trimmed: Record<string, unknown> = {};
-
-  for (const [key, schema] of Object.entries(shape)) {
-    if (!Object.hasOwn(value, key)) continue;
-
-    const child = value[key];
-    const object = objectOf(schema);
-
-    trimmed[key] = object && isRecord(child) ? trimObject(child, object) : child;
-  }
-
-  return trimmed;
 }
 
 function rootOf({ fields }: View, namespace: string): ZodObject {

@@ -119,6 +119,25 @@ export type MetaDefinition<Meta extends z.ZodObject, Fallback extends PropertyKe
 type MetaOf<Meta extends z.ZodObject, Id> = [Id] extends [never] ? never : z.output<Meta> & { id: Id };
 
 // ---------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------
+
+/** What identifies one record: the field called `id` at the root of the schema, when it is a string. */
+export type RecordId<Schema extends z.ZodObject> = z.input<Schema> extends { id?: infer Id } ? Extract<Id, string> : never;
+
+/** The fields of a schema that may be left out. */
+type OptionalKeys<Input> = { [Key in keyof Input]-?: {} extends Pick<Input, Key> ? Key : never }[keyof Input];
+
+/** What `defineValues` takes: the ids, and for every other field a value per id. */
+export type ValuesDefinition<Schema extends z.ZodObject, Ids extends readonly string[]> = Simplify<
+  { readonly id: Ids } & {
+    readonly [Key in Exclude<keyof z.input<Schema>, "id" | OptionalKeys<z.input<Schema>>>]: Readonly<Record<Ids[number], z.input<Schema>[Key]>>;
+  } & {
+    readonly [Key in Exclude<OptionalKeys<z.input<Schema>>, "id">]?: Readonly<Partial<Record<Ids[number], z.input<Schema>[Key]>>>;
+  }
+>;
+
+// ---------------------------------------------------------------------------
 // Variants
 // ---------------------------------------------------------------------------
 
@@ -281,13 +300,20 @@ export interface AnnotationReader<
   /** The Zod schema of one id; shorthand for `getSchema({ id })`. */
   getSchema<Id extends AnyId>(id: Id): SchemaAt<Field, Id>;
 
+  /** Every record given to `defineValues`, in the order of its ids. Without `defineValues`, it throws. */
+  getValue(): z.output<Schema>[];
+  /** One whole record given to `defineValues`, by its id; shorthand for `getValue({ data })`. */
+  getValue(data: RecordId<Full>): z.output<Schema>;
   /**
-   * The value at an id. When a parent on the way there is null or undefined, it throws, or gives
-   * null with `strict: false`.
+   * The value at an id, or the whole value with no id. `data` is a value of the schema or, after
+   * `defineValues`, the id of one of its records.
+   *
+   * When a parent on the way there is null or undefined, it throws, or gives null with
+   * `strict: false`.
    */
-  getValue<Id extends AnyId, Strict extends boolean = true>(query: {
-    readonly data: z.output<Full> | z.output<Schema>;
-    readonly id: Id;
+  getValue<Id extends AnyId | Namespace = Namespace, Strict extends boolean = true>(query: {
+    readonly data: z.output<Full> | z.output<Schema> | RecordId<Full>;
+    readonly id?: Id;
     readonly strict?: Strict;
   }): z.output<SchemaAt<Field, Id>> | NullUnlessStrict<Strict>;
 
@@ -296,7 +322,7 @@ export interface AnnotationReader<
    * the new value, or a function that gets the current one and returns the new one.
    *
    * When a parent on the way there is null or undefined, it throws, or creates that parent with
-   * `strict: false`. The result is not checked against the schema.
+   * `strict: false`. The result is not checked against the schema. After `defineValues`, it throws.
    */
   setValue<
     Id extends AnyId,
@@ -351,6 +377,13 @@ interface AnnotationBase<Types extends AnnotationTypes>
    * needs a value for every id, the namespace included. A second call replaces the first.
    */
   defineMeta(meta: MetaDefinition<Types["meta"], Types["fallback"], IdOf<Types>>): void;
+
+  /**
+   * Sets the values ahead of time: a list of ids for the field called `id`, and for every other field
+   * a value per id. `getValue` then takes an id as `data`, and `setValue` throws. Every record is
+   * checked against the schema straight away. A second call replaces the first.
+   */
+  defineValues<const Ids extends readonly RecordId<Types["schema"]>[]>(values: ValuesDefinition<Types["schema"], Ids>): void;
 
   /** One variant, with the same methods, for the ids it picks. */
   variant<Name extends keyof Types["variants"] & string>(

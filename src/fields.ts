@@ -1,5 +1,5 @@
 import { ZodExactOptional, ZodNullable, ZodObject, ZodOptional, type z } from "zod";
-import { fail } from "./internals";
+import { fail, isRecord } from "./internals";
 
 /** One id of an annotation, and where it sits in the schema. */
 export interface Field {
@@ -56,4 +56,20 @@ export function collectFields(root: ZodObject, namespace: string, separator: str
   visit(root, namespace, [], []);
 
   return fields;
+}
+
+/** Keeps only the fields a variant holds; a parent that is null stays null. */
+export function trimObject(value: Record<string, unknown>, { shape }: ZodObject): Record<string, unknown> {
+  const trimmed: Record<string, unknown> = {};
+
+  for (const [key, schema] of Object.entries(shape)) {
+    if (!Object.hasOwn(value, key)) continue;
+
+    const child = value[key];
+    const object = objectOf(schema);
+
+    trimmed[key] = object && isRecord(child) ? trimObject(child, object) : child;
+  }
+
+  return trimmed;
 }

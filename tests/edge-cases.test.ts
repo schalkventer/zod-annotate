@@ -196,7 +196,14 @@ describe("variants", () => {
   });
 
   it("read and set values of data that only holds the pick, too", () => {
-    const variant = withVariants.variant("email-only");
+    // an annotation of its own: the one in the example defines its values, so it takes ids, not objects
+    const variant = annotate({
+      namespace: "user",
+      meta: Title,
+      schema: z.object({ id: z.string(), segment: z.string(), profile: z.object({ name: z.string(), email: z.email() }).nullable() }),
+    })
+      .defineAllVariants([{ variant: "email-only", pick: ["user.id", "user.profile.email"], meta: { title: "Email only" } }])
+      .variant("email-only");
     const data = { id: "1", profile: { email: "a@b.co" } };
 
     expect(variant.getValue({ data, id: "user.profile.email" })).toBe("a@b.co");

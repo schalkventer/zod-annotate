@@ -4,8 +4,8 @@
 
 ```json
 {
-  "id": "6b042125-686a-43e0-8a68-23cf5bee102e",
-  "segment": "88ftz",
+  "id": "2e0b1a9a-8104-4398-a130-e0f1c668ec5f",
+  "segment": "51c4m",
   "profile": {
     "name": "Mr. Maxwell Pfannerstill",
     "email": "Duane_King29@yahoo.com",
@@ -22,8 +22,8 @@
 
 ```json
 {
-  "id": "A6H3FWU8oVKSKgqF7rpU0",
-  "segment": "88ftz",
+  "id": "2e0b1a9a-8104-4398-a130-e0f1c668ec5f",
+  "segment": "ex5y6",
   "profile": {
     "name": "Mr. Maxwell Pfannerstill",
     "email": "Duane_King29@yahoo.com",
@@ -40,8 +40,8 @@
 
 ```json
 {
-  "id": "6b042125-686a-43e0-8a68-23cf5bee102e",
-  "segment": "88ftz",
+  "id": "2e0b1a9a-8104-4398-a130-e0f1c668ec5f",
+  "segment": "51c4m",
   "profile": {
     "name": "Mr. Maxwell Pfannerstill",
     "email": "Duane_King29@yahoo.com",
@@ -58,8 +58,8 @@
 
 ```json
 {
-  "id": "6b042125-686a-43e0-8a68-23cf5bee102e",
-  "segment": "88ftz",
+  "id": "2e0b1a9a-8104-4398-a130-e0f1c668ec5f",
+  "segment": "51c4m",
   "profile": null
 }
 ```
@@ -70,7 +70,7 @@ Variant: `email-only`
 
 ```json
 {
-  "id": "6b042125-686a-43e0-8a68-23cf5bee102e",
+  "id": "2e0b1a9a-8104-4398-a130-e0f1c668ec5f",
   "profile": {
     "email": "info@gmail.com"
   }

@@ -10,11 +10,14 @@ import {
   ZodOptional,
   type z,
 } from "zod";
-import { collectFields, objectOf, type Field, type Fields } from "./fields";
+import { collectFields, objectOf, trimObject, type Field, type Fields } from "./fields";
 import { fail, handToCli, INTERNALS, isRecord, type Internals, type MetaRecord, type VariantView, type View } from "./internals";
 import type { AnnotateOptions, Annotation, FieldsOf, MetaInput } from "./types";
 
 type Values = Readonly<Record<string, unknown>>;
+
+/** What `defineValues` was given, as the schema parsed it: one record per id, in the order of its list. */
+type Records = ReadonlyMap<string, Record<string, unknown>>;
 
 interface Query {
   readonly id?: string;
@@ -84,7 +87,9 @@ export function annotate(options: {
   for (const [property, value] of Object.entries(fallback)) checkValue(property, value, "fallback");
 
   let definition: Values = {};
-  let variants: ReadonlyMap<string, VariantView & { readonly meta: MetaRecord }> | undefined;
+  // undefined until defineValues is called, since an empty list still counts as defined values
+  let records: Records | undefined;
+  let variants: ReadonlyMap<string, ReturnType<typeof createVariant>> | undefined;
 
   function checkProperties(values: Values, where: string): void {
     const unknown = Object.keys(values).find((property) => !properties.includes(property));
@@ -159,7 +164,8 @@ export function annotate(options: {
       }
     }
 
-    const keptFields = collectFields(trim(schema, namespace), namespace, separator);
+    const keptSchema = trim(schema, namespace);
+    const keptFields = collectFields(keptSchema, namespace, separator);
     const variantMeta = createMeta(name, `the meta of ${where}`, (property) => own[property]);
 
     /** The schema with only the kept ids; whatever is kept whole stays the schema it was. */
@@ -194,11 +200,25 @@ export function annotate(options: {
       return child;
     }
 
+    let trimmedFrom: Records | undefined;
+    let trimmed: Records | undefined;
+
+    /** The records with only the kept fields, trimmed once for every call to defineValues. */
+    function recordsOf(): Records | undefined {
+      if (trimmedFrom !== records) {
+        trimmed = records && new Map([...records].map(([id, record]) => [id, trimObject(record, keptSchema)]));
+        trimmedFrom = records;
+      }
+
+      return trimmed;
+    }
+
     return {
       meta: variantMeta,
       fields: keptFields,
       overridden: [...keptFields.keys()].filter((id) => overridden.has(id)),
       metaOf: (id: string) => (id === namespace ? { ...variantMeta, id: namespace } : metaFrom(id, overrides, definition)),
+      recordsOf,
     };
   }
 
@@ -217,7 +237,7 @@ export function annotate(options: {
   };
 
   const annotation = {
-    ...createReader(base, namespace, separator),
+    ...createReader(base, namespace, separator, () => records),
     [INTERNALS]: internals,
 
     defineMeta(next: Values): void {
@@ -232,6 +252,55 @@ export function annotate(options: {
       for (const id of fields.keys()) metaFrom(id, next);
 
       definition = next;
+    },
+
+    defineValues(next: Values): void {
+      if (!Object.hasOwn(schema.shape, "id")) {
+        fail(`defineValues needs a field called "id" at the root of the schema of "${namespace}", to tell its records apart`);
+      }
+
+      if (!Array.isArray(next.id)) fail('defineValues needs "id" as a list, with the id of every record');
+
+      const ids: readonly unknown[] = next.id;
+      const others = Object.entries(next).filter(([field]) => field !== "id");
+      const listed = new Set<string>();
+
+      for (const id of ids) {
+        if (typeof id !== "string") fail(`defineValues takes only strings as ids, and ${String(id)} is not one`);
+        if (listed.has(id)) fail(`defineValues lists the id "${id}" twice`);
+
+        listed.add(id);
+      }
+
+      for (const [field, values] of others) {
+        if (!Object.hasOwn(schema.shape, field)) fail(`defineValues sets "${field}", which is not a field of "${namespace}"`);
+        if (values !== undefined && !isRecord(values)) fail(`defineValues needs "${field}" as an object, with a value per id`);
+
+        const unlisted = entriesOf(values).find(([id]) => !listed.has(id));
+
+        if (unlisted) fail(`defineValues sets "${field}" for "${unlisted[0]}", which is not in its list of ids`);
+      }
+
+      const defined = new Map<string, Record<string, unknown>>();
+
+      for (const id of listed) {
+        const record: Record<string, unknown> = { id };
+
+        for (const [field, values] of others) {
+          const value = valueIn(values, id);
+
+          // a field with no value for this record is left out, so the schema decides whether it may be missing
+          if (value !== undefined) record[field] = value;
+        }
+
+        const result = schema.safeParse(record);
+
+        if (!result.success) fail(`the values of "${id}" don't fit the schema of "${namespace}": ${describeIssues(result.error)}`);
+
+        defined.set(id, result.data);
+      }
+
+      records = defined;
     },
 
     defineAllVariants(definitions: readonly VariantOptions[]): unknown {
@@ -250,7 +319,11 @@ export function annotate(options: {
       return annotation;
     },
 
-    variant: (name: string) => createReader(variantAt(name), namespace, separator),
+    variant(name: string) {
+      const variant = variantAt(name);
+
+      return createReader(variant, namespace, separator, variant.recordsOf);
+    },
 
     getVariant: (name?: string) =>
       name === undefined
@@ -269,8 +342,11 @@ export function annotate(options: {
   return annotation;
 }
 
-/** The methods an annotation and its variants share, over the ids in `view`. */
-function createReader(view: View, namespace: string, separator: string) {
+/**
+ * The methods an annotation and its variants share, over the ids in `view`. `recordsOf` gives what
+ * `defineValues` set, as it is now, so a reader made before that call sees its values too.
+ */
+function createReader(view: View, namespace: string, separator: string, recordsOf: () => Records | undefined) {
   const { fields, metaOf } = view;
 
   function below(id: string, depth: number, parents: boolean): Field[] {
@@ -309,10 +385,21 @@ function createReader(view: View, namespace: string, separator: string) {
         : below(id, depth, parents).map((field) => field.schema);
     },
 
-    getValue({ data, id, strict = true }: { data: unknown; id: string; strict?: boolean }): unknown {
-      let value = data;
+    getValue(query?: string | { readonly data: unknown; readonly id?: string; readonly strict?: boolean }): unknown {
+      const records = recordsOf();
 
-      for (const key of fieldAt(fields, id).path) {
+      if (query === undefined) {
+        return records
+          ? [...records.values()]
+          : fail(`getValue() with no arguments needs the values of "${namespace}"; call defineValues first`);
+      }
+
+      const { data, id = namespace, strict = true } = typeof query === "string" ? { data: query } : query;
+      const { path } = fieldAt(fields, id);
+
+      let value = startOf(records, data, namespace);
+
+      for (const key of path) {
         if (!isRecord(value)) return strict ? failMissing(id) : null;
 
         value = value[key];
@@ -322,6 +409,8 @@ function createReader(view: View, namespace: string, separator: string) {
     },
 
     setValue({ data, id, value, strict = true }: { data: unknown; id: string; value: unknown; strict?: boolean }): unknown {
+      if (recordsOf()) fail(`setValue can't be called on "${namespace}", since its values come from defineValues`);
+
       const replace = (current: unknown, [key, ...rest]: readonly string[], exists: boolean): unknown => {
         if (key === undefined) return typeof value === "function" ? value(exists ? current : null) : value;
         if (isRecord(current)) return { ...current, [key]: replace(current[key], rest, exists) };
@@ -336,6 +425,21 @@ function createReader(view: View, namespace: string, separator: string) {
 
 function fieldAt(fields: Fields, id: string): Field {
   return fields.get(id) ?? fail(`"${id}" is not one of these ids: ${[...fields.keys()].join(", ")}`);
+}
+
+/** Where `getValue` starts: the record with the id in `data` if `defineValues` set any, or else `data` itself. */
+function startOf(records: Records | undefined, data: unknown, namespace: string): unknown {
+  if (!records) {
+    if (typeof data !== "string") return data;
+
+    fail(`getValue can't look up "${data}", since "${namespace}" has no values; call defineValues first, or pass the whole value as data`);
+  }
+
+  if (typeof data !== "string") {
+    fail(`getValue needs the id of a record as data, not the record itself, since the values of "${namespace}" come from defineValues`);
+  }
+
+  return records.get(data) ?? fail(`"${data}" is not one of the ids that defineValues was given for "${namespace}"`);
 }
 
 function entriesOf(values: unknown): [string, unknown][] {

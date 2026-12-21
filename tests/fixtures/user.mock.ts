@@ -8,7 +8,7 @@ export const userMocks = config(withVariants)
     // one call per mock: its function gets the default mock for the same seed, and returns only what differs from it
     .defineMock({
         id: 'other',
-        mock: () => ({ id: faker.string.nanoid() }),
+        mock: () => ({ segment: faker.helpers.arrayElement(['ex5y6', '8r6ph']) }),
     })
     // a field that holds an object is replaced whole, so spread the one in x to keep the rest of it
     .defineMock({

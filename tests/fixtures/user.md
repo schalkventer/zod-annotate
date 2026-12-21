@@ -31,7 +31,15 @@ A person using the app
 The unique identifier for the user
 
 ```ts
-z.string()
+z.enum([
+  'f0cbb3e5-7ca2-46c1-b272-a9343ad52106',
+  'f3cfebeb-a9d4-4be4-9ca8-93a47bebbc0d',
+  '86ac8923-a838-4b53-bd93-399f280d7bb1',
+  'f760e502-55d9-47ea-8251-6e61e051776a',
+  '34423fd6-b402-48ab-b659-c926a6ca23a4',
+  '678459bb-8d2e-4eb3-9b28-e1a24540bfa2',
+  // +14 more...
+])
 ```
 
 ### Segment
