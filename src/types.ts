@@ -13,6 +13,8 @@ export interface AnnotationTypes {
   separator: string;
   /** Whether the options of every enum have ids too. */
   enums: boolean;
+  /** The ids that have none below them, whatever they hold. */
+  exclude: string;
   /** The meta properties that have a fallback. */
   fallback: PropertyKey;
   /** The name of every variant, mapped to the ids it picks. */
@@ -42,40 +44,86 @@ export interface FieldType {
   id: string;
   schema: unknown;
   parent: boolean;
-  /** Whether it is one option of an enum, which has meta and a schema, but no value. */
+  /** Whether it is one option of an enum, which a variant only picks along with the others. */
   option: boolean;
+  /** Whether it is a place in the data, and so has a value. Of all options, only the keys of a record are. */
+  place: boolean;
   /** The id itself, its parent, its grandparent and so on, so `line[n]` is the id n levels up. */
   line: readonly string[];
 }
 
 /**
  * A union with one member for a schema and one for everything below it. `Written` is the schema with
- * the `.nullable()` and `.optional()` around it. `any` is a leaf, or its ids would never end. An
- * enum is a parent of its options, unless `Enums` is false.
+ * the `.nullable()` and `.optional()` around it. `any` is a leaf, or its ids would never end. A
+ * field that holds an enum is a parent of its options, unless `Enums` is false. An id in `Excluded`
+ * is a leaf, whatever it holds.
  */
 export type FieldsOf<
   Schema,
   Id extends string,
   Separator extends string,
   Enums extends boolean = true,
+  Excluded extends string = never,
   Above extends readonly string[] = [],
   Written = Schema,
 > =
   IsAny<Schema> extends true
     ? Leaf<Id, Written, Above>
-    : Schema extends z.ZodObject<infer Shape>
-      ? Parent<Id, Written, Above> | ChildFields<Shape, Id, Separator, Enums, [Id, ...Above]>
-      : Schema extends z.ZodOptional<infer Inner> | z.ZodExactOptional<infer Inner> | z.ZodNullable<infer Inner>
-        ? FieldsOf<Inner, Id, Separator, Enums, Above, Written>
-        : [Enums, Schema] extends [true, z.ZodEnum]
-          ? EnumFields<z.output<Schema>, Id, Separator, Above, Written>
-          : Leaf<Id, Written, Above>;
+    : [Id] extends [Excluded]
+      ? Leaf<Id, Written, Above>
+      : Schema extends z.ZodObject<infer Shape>
+        ? Parent<Id, Written, Above> | ChildFields<Shape, Id, Separator, Enums, Excluded, [Id, ...Above]>
+        : Schema extends z.ZodOptional<infer Inner> | z.ZodExactOptional<infer Inner> | z.ZodNullable<infer Inner>
+          ? FieldsOf<Inner, Id, Separator, Enums, Excluded, Above, Written>
+          : [Enums] extends [true]
+            ? EnumFields<OptionsOf<Schema>, SchemaAtKeys<Schema>, Id, Separator, Above, Written>
+            : Leaf<Id, Written, Above>;
+
+/**
+ * The options of the enum a schema holds, as a union: the schema itself, the items of an array or a
+ * set, the keys of a record or else its values, or any member of a union. Never for anything else,
+ * `any` included.
+ */
+type OptionsOf<Schema> =
+  IsAny<Schema> extends true
+    ? never
+    : Schema extends z.ZodEnum
+      ? z.output<Schema>
+      : Schema extends z.ZodArray<infer Item>
+        ? OptionsOf<Item>
+        : Schema extends z.ZodSet<infer Item>
+          ? OptionsOf<Item>
+          : Schema extends z.ZodRecord<infer Key, infer Value>
+            ? [OptionsOf<Key>] extends [never]
+              ? OptionsOf<Value>
+              : OptionsOf<Key>
+            : Schema extends z.ZodUnion<infer Members>
+              ? OptionsOfAny<Members>
+              : Schema extends z.ZodXor<infer Members>
+                ? OptionsOfAny<Members>
+                : Schema extends z.ZodOptional<infer Inner> | z.ZodExactOptional<infer Inner> | z.ZodNullable<infer Inner>
+                  ? OptionsOf<Inner>
+                  : never;
+
+/** The options of every member of a union, one by one, so that one `any` doesn't hide the others. */
+type OptionsOfAny<Members extends readonly unknown[]> = { [Index in keyof Members]: OptionsOf<Members[Index]> }[number];
+
+/** What a record holds at each key, if its keys are the options of an enum; never for anything else. */
+type SchemaAtKeys<Schema> =
+  Schema extends z.ZodRecord<infer Key, infer Value>
+    ? [OptionsOf<Key>] extends [never]
+      ? never
+      : Key extends z.core.$partial
+        ? z.ZodOptional<Value>
+        : Value
+    : never;
 
 type Parent<Id extends string, Schema, Above extends readonly string[]> = {
   id: Id;
   schema: Schema;
   parent: true;
   option: false;
+  place: true;
   line: [Id, ...Above];
 };
 
@@ -84,6 +132,7 @@ type Leaf<Id extends string, Schema, Above extends readonly string[]> = {
   schema: Schema;
   parent: false;
   option: false;
+  place: true;
   line: [Id, ...Above];
 };
 
@@ -92,33 +141,39 @@ type ChildFields<
   Id extends string,
   Separator extends string,
   Enums extends boolean,
+  Excluded extends string,
   Above extends readonly string[],
 > = {
-  [Key in keyof Shape]: FieldsOf<Shape[Key], Join<Id, Separator, Key>, Separator, Enums, Above>;
+  [Key in keyof Shape]: FieldsOf<Shape[Key], Join<Id, Separator, Key>, Separator, Enums, Excluded, Above>;
 }[keyof Shape];
 
-/** An enum and its options; one with no options is a leaf. */
-type EnumFields<Value, Id extends string, Separator extends string, Above extends readonly string[], Written> =
+/** A field and the options of its enum; one with no options is a leaf. */
+type EnumFields<Value, AtKeys, Id extends string, Separator extends string, Above extends readonly string[], Written> =
   [Value] extends [never]
     ? Leaf<Id, Written, Above>
-    : Parent<Id, Written, Above> | OptionFields<Value, Id, Separator, [Id, ...Above]>;
+    : Parent<Id, Written, Above> | OptionFields<Value, AtKeys, Id, Separator, [Id, ...Above]>;
 
-/** One field per option: `Value` is a union, which the condition splits up. */
-type OptionFields<Value, Id extends string, Separator extends string, Above extends readonly string[]> =
+/** One field per option: `Value` is a union, which the condition splits up. `AtKeys` is never unless they are keys. */
+type OptionFields<Value, AtKeys, Id extends string, Separator extends string, Above extends readonly string[]> =
   Value extends string | number
     ? {
         id: Join<Id, Separator, Value>;
-        schema: z.ZodLiteral<Value>;
+        schema: [AtKeys] extends [never] ? z.ZodLiteral<Value> : AtKeys;
         parent: false;
         option: true;
+        place: [AtKeys] extends [never] ? false : true;
         line: [Join<Id, Separator, Value>, ...Above];
       }
     : never;
 
-/** The ids that are a place in the data, which leaves out the options of an enum. */
-type ValueId<Field extends FieldType> = Extract<Field, { option: false }>["id"];
+/** The ids that have others below them. */
+export type ParentId<Field extends FieldType> = Extract<Field, { parent: true }>["id"];
 
-type OptionId<Field extends FieldType> = Extract<Field, { option: true }>["id"];
+/** The ids a variant can pick, which leaves out the options of an enum. */
+type PickableId<Field extends FieldType> = Extract<Field, { option: false }>["id"];
+
+/** The ids that are no place in the data: the options of an enum, unless they are the keys of a record. */
+type IdWithoutValue<Field extends FieldType> = Extract<Field, { place: false }>["id"];
 
 type SchemaAt<Field extends FieldType, Id> = Extract<Field, { id: Id }>["schema"];
 
@@ -241,7 +296,7 @@ export interface VariantDefinition<
 > {
   /** The name of the variant, unique within the annotation. */
   readonly variant: string;
-  /** The ids it holds: leaves, or parents, which pick every leaf under them. An enum is picked whole, never by option. */
+  /** The ids it holds: leaves, or parents, which pick every leaf under them. A field that holds an enum is picked whole, never by option. */
   readonly pick: readonly PickId[];
   /** The meta of the variant itself, which its namespace id gets too. */
   readonly meta: MetaValues<Meta, Fallback>;
@@ -297,7 +352,7 @@ export type AnnotationVariant<A extends AnyAnnotation> = VariantDefinition<
   TypesOf<A>["meta"],
   TypesOf<A>["fallback"],
   AnnotationId<A>,
-  ValueId<TypesOf<A>["field"]>
+  PickableId<TypesOf<A>["field"]>
 >;
 
 /** The methods that an annotation and each of its variants share. */
@@ -338,7 +393,8 @@ export interface AnnotationReader<
    * The Zod schema of one id, as it was written, or the schemas `depth` levels below it.
    *
    * With no id, it starts at the root, so `getSchema()` gives the full schema. Arrays hold only
-   * leaves, unless `parents` is true. The schema of an option of an enum is a `z.literal()`.
+   * leaves, unless `parents` is true. The schema of an option of an enum is a `z.literal()`, or
+   * for a key of a record, the schema of the value it holds.
    */
   getSchema<
     Id extends AnyId | Namespace = Namespace,
@@ -361,9 +417,9 @@ export interface AnnotationReader<
    * `defineValues`, the id of one of its records.
    *
    * When a parent on the way there is null or undefined, it throws, or gives null with
-   * `strict: false`. An option of an enum has no value of its own.
+   * `strict: false`. An option of an enum has no value of its own, unless it is a key of a record.
    */
-  getValue<Id extends Exclude<AnyId, OptionId<Field>> | Namespace = Namespace, Strict extends boolean = true>(query: {
+  getValue<Id extends Exclude<AnyId, IdWithoutValue<Field>> | Namespace = Namespace, Strict extends boolean = true>(query: {
     readonly data: z.output<Full> | z.output<Schema> | RecordId<Full>;
     readonly id?: Id;
     readonly strict?: Strict;
@@ -377,7 +433,7 @@ export interface AnnotationReader<
    * `strict: false`. The result is not checked against the schema. After `defineValues`, it throws.
    */
   setValue<
-    Id extends Exclude<AnyId, OptionId<Field>>,
+    Id extends Exclude<AnyId, IdWithoutValue<Field>>,
     Data extends z.output<Full> | z.output<Schema>,
     Strict extends boolean = true,
   >(change: {
@@ -446,7 +502,7 @@ interface AnnotationBase<Types extends AnnotationTypes>
     Types["namespace"],
     Types["separator"],
     Types["schema"],
-    FieldsOf<SchemaOfVariant<Types, Name>, Types["namespace"], Types["separator"], Types["enums"]>,
+    FieldsOf<SchemaOfVariant<Types, Name>, Types["namespace"], Types["separator"], Types["enums"], Types["exclude"]>,
     IdOf<Types>
   >;
 
@@ -498,7 +554,7 @@ export interface Annotation<Types extends AnnotationTypes> extends AnnotationBas
       Types["meta"],
       Types["fallback"],
       IdOf<Types>,
-      ValueId<Types["field"]>
+      PickableId<Types["field"]>
     >[],
   >(
     variants: Variants & {
@@ -515,6 +571,7 @@ export interface AnnotateOptions<
   Separator extends string,
   Fallback,
   Enums extends boolean = true,
+  Excluded extends string = never,
 > {
   /** The Zod schema being annotated; the root must be a `z.object()`. */
   readonly schema: Schema;
@@ -525,10 +582,17 @@ export interface AnnotateOptions<
   /** The string between the parts of an id; `'.'` by default. */
   readonly separator?: Separator;
   /**
-   * Whether every option of a `z.enum()` gets an id of its own, below the id of the enum, such as
-   * `'user.role.admin'`; true by default.
+   * Whether every option of a `z.enum()` gets an id of its own, below the id of the field, such as
+   * `'user.role.admin'`; true by default. The enum can be the field itself, the items of an array or
+   * a set, the keys or the values of a record, or a member of a union.
    */
   readonly enums?: Enums;
+  /**
+   * Ids to give no ids below them, such as `['user.profile']`: each keeps its own id and meta, and
+   * whatever it holds, the keys of an object or the options of an enum, needs none. The schema
+   * itself stays as it is.
+   */
+  readonly exclude?: readonly Excluded[];
   /**
    * Used for any meta property that `defineMeta` leaves out for an id. A property with no fallback
    * is required for every id.

@@ -35,6 +35,8 @@ describe("printSchema", () => {
     ["z.string().default('it\\'s').nullable()", z.string().default("it's").nullable()],
     ["z.array(z.string()).min(1)", z.array(z.string()).min(1)],
     ["z.record(z.string(), z.number())", z.record(z.string(), z.number())],
+    ["z.partialRecord(z.string(), z.number())", z.partialRecord(z.string(), z.number())],
+    ["z.looseRecord(z.string(), z.number())", z.looseRecord(z.string(), z.number())],
     ["z.literal('a')", z.literal("a")],
     ["z.string().transform(/* ... */)", z.string().transform((text) => text.length)],
     ["z.array(z.object({\n  city: z.string(),\n  'post-code': z.string().optional(),\n}))", z.array(z.object({ city: z.string(), "post-code": z.string().optional() }))],

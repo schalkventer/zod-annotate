@@ -60,7 +60,13 @@ export function printSchema(schema: z.core.$ZodType, parents: readonly unknown[]
   }
 
   if (schema instanceof z.ZodObject) return printObject(schema, print);
-  if (schema instanceof z.ZodRecord) return `z.record(${print(schema.keyType)}, ${print(schema.valueType)})`;
+
+  if (schema instanceof z.ZodRecord) {
+    const kind = schema.def.partial ? "partialRecord" : schema.def.mode === "loose" ? "looseRecord" : "record";
+
+    return `z.${kind}(${print(schema.keyType)}, ${print(schema.valueType)})`;
+  }
+
   if (schema instanceof z.ZodMap) return `z.map(${print(schema.keyType)}, ${print(schema.valueType)})`;
   if (schema instanceof z.ZodSet) return `z.set(${print(schema.def.valueType)})`;
   if (schema instanceof z.ZodPromise) return `z.promise(${print(schema.unwrap())})`;

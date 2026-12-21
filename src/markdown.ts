@@ -47,8 +47,9 @@ export function renderMarkdown(
 
     addHeading(level, title, depth);
     blocks.push(`\`${field.id}\``, ...description);
-    // an enum shows its schema although it is a parent, and its options are in there already
-    if (!field.option && objectOf(field.schema) === undefined) blocks.push(codeBlock(printSchema(field.schema), "ts"));
+    // a field that holds an enum shows its schema although it is a parent, and its options are in there already;
+    // an excluded one shows none, since that would show what is below it
+    if (!field.option && !field.excluded && objectOf(field.schema) === undefined) blocks.push(codeBlock(printSchema(field.schema), "ts"));
   }
 
   const root = textOf(base.metaOf(namespace));

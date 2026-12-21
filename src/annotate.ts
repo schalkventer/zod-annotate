@@ -10,9 +10,9 @@ import {
   ZodOptional,
   type z,
 } from "zod";
-import { collectFields, objectOf, trimObject, type Field, type Fields } from "./fields";
+import { collectFields, isParent, objectOf, trimObject, type Field, type Fields } from "./fields";
 import { fail, handToCli, INTERNALS, isRecord, type Internals, type MetaRecord, type VariantView, type View } from "./internals";
-import type { AnnotateOptions, Annotation, FieldsOf, MetaInput } from "./types";
+import type { AnnotateOptions, Annotation, FieldsOf, MetaInput, ParentId } from "./types";
 
 type Values = Readonly<Record<string, unknown>>;
 
@@ -53,17 +53,19 @@ export function annotate<
   const Separator extends string = ".",
   const Fallback extends Partial<MetaInput<Meta>> = {},
   const Enums extends boolean = true,
+  const Excluded extends ParentId<FieldsOf<Schema, Namespace, Separator, Enums>> = never,
 >(
-  options: AnnotateOptions<Schema, Meta, Namespace, Separator, Fallback, Enums>,
+  options: AnnotateOptions<Schema, Meta, Namespace, Separator, Fallback, Enums, Excluded>,
 ): Annotation<{
   schema: Schema;
   meta: Meta;
   namespace: Namespace;
   separator: Separator;
   enums: Enums;
+  exclude: Excluded;
   fallback: keyof Fallback;
   variants: {};
-  field: FieldsOf<Schema, Namespace, Separator, Enums>;
+  field: FieldsOf<Schema, Namespace, Separator, Enums, Excluded>;
 }>;
 export function annotate(options: {
   readonly schema: ZodObject;
@@ -71,9 +73,10 @@ export function annotate(options: {
   readonly namespace: string;
   readonly separator?: string;
   readonly enums?: boolean;
+  readonly exclude?: readonly string[];
   readonly fallback?: Values;
 }): unknown {
-  const { schema, meta, namespace, separator = ".", enums = true, fallback = {} } = options;
+  const { schema, meta, namespace, separator = ".", enums = true, exclude = [], fallback = {} } = options;
 
   if (!(schema instanceof ZodObject)) fail("schema must be a z.object()");
   if (!(meta instanceof ZodObject)) fail("meta must be a z.object() that describes the meta of every id");
@@ -82,7 +85,16 @@ export function annotate(options: {
   if (separator === "") fail("separator can't be empty");
   if (namespace.includes(separator)) fail(`the separator "${separator}" can't appear in the namespace "${namespace}"`);
 
-  const fields = collectFields(schema, namespace, separator, enums);
+  const fields = collectFields(schema, namespace, separator, enums, exclude);
+
+  for (const id of exclude) {
+    // what is below another excluded id is gone already, so there is nothing left to check
+    if (exclude.some((other) => id.startsWith(other + separator))) continue;
+
+    const field = fields.get(id) ?? fail(`exclude names "${id}", which is not an id of "${namespace}"`);
+
+    if (!isParent(field.schema, enums)) fail(`exclude names "${id}", which has no ids below it to exclude`);
+  }
 
   const properties = Object.keys(meta.shape);
 
@@ -140,7 +152,7 @@ export function annotate(options: {
     const where = `the variant "${name}"`;
 
     for (const id of pick) {
-      if (fieldAt(fields, id).option) fail(`${where} picks "${id}", which is one option of an enum; pick the whole enum instead`);
+      if (fieldAt(fields, id).option) fail(`${where} picks "${id}", which is one option of an enum; pick the field that holds the enum instead`);
     }
 
     checkProperties(own, `the meta of ${where}`);
@@ -170,7 +182,7 @@ export function annotate(options: {
     }
 
     const keptSchema = trim(schema, namespace);
-    const keptFields = collectFields(keptSchema, namespace, separator, enums);
+    const keptFields = collectFields(keptSchema, namespace, separator, enums, exclude);
     const variantMeta = createMeta(name, `the meta of ${where}`, (property) => own[property]);
 
     /** The schema with only the kept ids; whatever is kept whole stays the schema it was. */
@@ -432,11 +444,11 @@ function fieldAt(fields: Fields, id: string): Field {
   return fields.get(id) ?? fail(`"${id}" is not one of these ids: ${[...fields.keys()].join(", ")}`);
 }
 
-/** Where in the data the value of a field is; an option of an enum has none. */
+/** Where in the data the value of a field is; an option of an enum has none, unless it is a key of a record. */
 function pathOf(fields: Fields, id: string): readonly string[] {
-  const { path, option } = fieldAt(fields, id);
+  const { path, place } = fieldAt(fields, id);
 
-  return option ? fail(`"${id}" is one option of an enum, so it has no value of its own; use the id of the enum instead`) : path;
+  return place ? path : fail(`"${id}" is one option of an enum, so it has no value of its own; use the id of the field that holds the enum instead`);
 }
 
 /** Where `getValue` starts: the record with the id in `data` if `defineValues` set any, or else `data` itself. */
