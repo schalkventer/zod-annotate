@@ -1,6 +1,8 @@
-# 🛸 zod-annotate
+# 🪐 zod-annotate
 
-**Turning Zod metadata into a first-class feature that can be used directly by you users, documentation, mocking, testing and even external services.**
+**Zod metadata as single source of truth for runtime, inline testing or external documentation.**
+
+![](https://raw.githubusercontent.com/schalkventer/zod-annotate/refs/heads/main/image.webp)
 
 ## Contents
 
@@ -9,8 +11,12 @@
 + [Basic usage](#basic-usage)
 + [Example](#example)
 + [Values](#values)
+  + [Without `defineValues`](#without-definevalues)
+  + [With `defineValues`](#with-definevalues)
 + [Generated files](#generated-files)
 + [Mocking](#mocking)
+  + [Mocks in generated files](#mocks-in-generated-files)
+  + [All mocks in one call](#all-mocks-in-one-call)
 + [API](#api)
   + [`annotate(options)`](#annotateoptions)
   + [Types](#types)
@@ -1184,13 +1190,13 @@ It returns an annotation with these methods:
 From `zod-annotate/mock`. It returns the mocks of an annotation, with these
 methods:
 
-| Method                                  |                                                                                                                                  |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `mock(id?, seed?)`                      | One mock, `'default'` by default.                                                                                                |
-| `defineMock({ id, mock })`              | Adds a mock, and returns the same mocks typed with its id. `mock` gets the default mock and returns what differs from it.        |
-| `variant(name)`                         | The mocks of one variant, with `mock`, `defineMock` and `__generate_json__`.                                                     |
-| `__generate_md__({ path, seed })`       | Marks every mock for the CLI, which adds them to the markdown of the annotation, or writes them to `path` if it has none.        |
-| `__generate_json__({ path, id, seed })` | Marks one mock for the CLI, which writes it to `path`. `id` and `seed` are optional.                                             |
+| Method                                  |                                                                                                                           |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `mock(id?, seed?)`                      | One mock, `'default'` by default.                                                                                         |
+| `defineMock({ id, mock })`              | Adds a mock, and returns the same mocks typed with its id. `mock` gets the default mock and returns what differs from it. |
+| `variant(name)`                         | The mocks of one variant, with `mock`, `defineMock` and `__generate_json__`.                                              |
+| `__generate_md__({ path, seed })`       | Marks every mock for the CLI, which adds them to the markdown of the annotation, or writes them to `path` if it has none. |
+| `__generate_json__({ path, id, seed })` | Marks one mock for the CLI, which writes it to `path`. `id` and `seed` are optional.                                      |
 
 It also exports the types `MockConfig` and `VariantMockConfig`, which are what
 `config` and its `variant` return, and `MockDefinition`, which is what
