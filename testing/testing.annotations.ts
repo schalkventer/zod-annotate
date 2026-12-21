@@ -63,6 +63,7 @@ export const Station = annotate({
     tags: z.array(z.string()).optional(),
   }),
   namespace: "station",
+  exclude: ["station.military"],
   schema,
   fallback: {
     tags: [],
@@ -105,10 +106,6 @@ const TITLES: Record<Identifier, string> = {
   "station.wmo.identifiers.icao": "ICAO Identifier",
 
   "station.military": "Military Metadata",
-  "station.military.callsign": "Call Sign",
-  "station.military.meteo11": "METEO-11 Station Number",
-  "station.military.milPosition": "Military Position",
-  "station.military.convergence": "UTM Coordinates",
 };
 
 const DESCRIPTIONS: Record<Identifier, string> = {
@@ -185,15 +182,6 @@ const DESCRIPTIONS: Record<Identifier, string> = {
 
   "station.military":
     "The military details of the station, including its call sign, METEO-11 station number, military position and UTM coordinates.",
-
-  "station.military.callsign": "Call sign of the mobile military unit.",
-
-  "station.military.meteo11": "Station number used in METEO-11 messages.",
-
-  "station.military.milPosition": "Military position of the station.",
-
-  "station.military.convergence":
-    "UTM coordinates of the station, for example `34H 260290E 6238831N` (WGS84) for Table Mountain. Use either these or a latitude and longitude, not both.",
 };
 
 const NOTES: Partial<Record<Identifier, string[]>> = {
@@ -215,23 +203,6 @@ const NOTES: Partial<Record<Identifier, string[]>> = {
 
   "station.wmo.identifiers.icao": [
     "Primarily used for aviation-related purposes, so it is forced to `null` until a clear use case for ICAO identifiers is established.",
-  ],
-
-  "station.military.callsign": [
-    "Always `null` until Lorenz supports military use.",
-  ],
-
-  "station.military.meteo11": [
-    "Always `null` until Lorenz supports military use.",
-  ],
-
-  "station.military.milPosition": [
-    "Always `null` until Lorenz supports military use.",
-  ],
-
-  "station.military.convergence": [
-    "Almost exclusively used by the military, so always `null` for now.",
-    "The server stores `convergenceAngle` as a separate value, but it is redundant since it can be derived from the UTM coordinates themselves.",
   ],
 };
 
