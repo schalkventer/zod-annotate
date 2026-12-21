@@ -8,7 +8,7 @@ external documentation.**
 Paste the following into your AI:
 
 ```
-Explain to the purpose of the following tool: https://github.com/schalkventer/zod-annotate/blob/main/README.md
+Explain the following tool: https://github.com/schalkventer/zod-annotate/blob/main/README.md
 ```
 
 ## Contents
