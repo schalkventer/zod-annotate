@@ -1,6 +1,6 @@
 {
   "name": "zod-annotate",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Titles, descriptions and other notes for every field of a Zod object schema, typed by id, with variants, mock data and generated docs.",
   "repository": {
     "type": "git",
