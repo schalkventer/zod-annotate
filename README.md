@@ -14,6 +14,7 @@ Explain the following tool: https://github.com/schalkventer/zod-annotate/blob/ma
 ## Contents
 
 + [Contents](#contents)
++ [Overview](#overview)
 + [Installation](#installation)
 + [Basic usage](#basic-usage)
 + [Example](#example)
@@ -33,6 +34,18 @@ Explain the following tool: https://github.com/schalkventer/zod-annotate/blob/ma
 + [Good to know](#good-to-know)
 + [Releasing](#releasing)
 + [License](#license)
+
+## Overview
+
+zod-annotate lets you attach human-readable metadata, such as titles and descriptions, to every field of a Zod schema. That one annotated schema then feeds your UI labels, form validation, mock data and generated docs, so you don't keep the same information in several places.
+
+You give annotate() three things:
+
+- `schema`: your Zod object schema. The root must be a z.object().
+- `meta`: a Zod schema describing what metadata each field carries.
+- `namespace`: a root name like "user".
+
+From these it gives every field a dotted id: `user`, `user.profile`, `user.profile.email`, and so on. The ids are strongly typed as literal unions, so a typo is a compile error. Fields holding a nested `z.object()` are parents. Everything else, including arrays, is a leaf.
 
 ## Installation
 
