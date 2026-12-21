@@ -1,8 +1,8 @@
 # 🪐 zod-annotate
 
-**Zod metadata as single source of truth for runtime, inline testing or external documentation.**
+<img src="https://raw.githubusercontent.com/schalkventer/zod-annotate/refs/heads/main/image.webp" alt="" width="300">
 
-![](https://raw.githubusercontent.com/schalkventer/zod-annotate/refs/heads/main/image.webp)
+**Zod metadata as a single source of truth for all runtime, inline testing and external documentation.**
 
 ## Contents
 
@@ -1259,7 +1259,7 @@ would write the same file or add mocks to the same markdown.
 ## Releasing
 
 ```sh
-npm version patch # or minor, or major: updates package.json, commits and tags
+npm version patch
 git push --follow-tags
 ```
 
