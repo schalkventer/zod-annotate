@@ -18,6 +18,9 @@ Explain the following tool: https://github.com/schalkventer/zod-annotate/blob/ma
 + [Installation](#installation)
 + [Basic usage](#basic-usage)
 + [Example](#example)
++ [Enums](#enums)
+  + [Without ids for options](#without-ids-for-options)
+  + [Upgrading from 0.1](#upgrading-from-01)
 + [Values](#values)
   + [Without `defineValues`](#without-definevalues)
   + [With `defineValues`](#with-definevalues)
@@ -44,6 +47,8 @@ You give annotate() three things:
 - `schema`: The actual z.object() you want to annotate.
 - `meta`: The actual annotation metadata each field carries.
 - `namespace`: A unique name to distinguish this annotation set from others.
+
+Every field then has a dotted id, such as `user.profile.email`, and so does every option of a `z.enum()`, such as `user.role.admin`. See [Enums](#enums).
 
 ## Installation
 
@@ -247,7 +252,11 @@ const annotation = annotate({
 
     // optional: the string between the parts of an id; '.' by default, as in 'user.profile.name'
     separator: '.',
-    
+
+    // optional: whether every option of a z.enum() gets an id of its own, such as 'user.segment.ex5y6'; true by default.
+    // Turned off here, since the options are codes with no text to show for them
+    enums: false,
+
     // used for any meta property that defineMeta leaves out for an id; 
     // a property with no fallback is required for every id
     fallback: {
@@ -433,6 +442,7 @@ const withoutValues = annotate({
     schema: User,
     meta: z.object({ title: z.string() }),
     namespace: 'user',
+    enums: false,
 })
 
 withoutValues.defineMeta({ title: TITLES })
@@ -574,11 +584,95 @@ children in the same pick are merged.
 
 A parent is a field that holds a `z.object()`, also when it is wrapped in
 `.nullable()` or `.optional()`, such as `profile`: each of its keys gets an id
-of its own. Every other field is a leaf, arrays included, even an array of
-objects. `getSchema` returns a parent's schema as it was written, so
+of its own. A `z.enum()` is a parent too, of its options, unless `enums` is
+false: see [Enums](#enums). Every other field is a leaf, arrays included, even
+an array of objects. `getSchema` returns a parent's schema as it was written, so
 `getSchema('user.profile')` is the object with its `.nullable()`, and
 `getSchema({ id: 'user.profile', depth: 1 })` returns the schemas of its
 children.
+
+## Enums
+
+Every option of a `z.enum()` gets an id of its own, below the id of the enum, so
+each one has a title and whatever else your meta holds. A missing or misspelled
+option is a compile error, the same as for a field.
+
+```typescript
+import { z } from "zod";
+import { annotate } from "zod-annotate";
+
+const annotation = annotate({
+  schema: z.object({
+    name: z.string(),
+    role: z.enum(["admin", "member"]).nullable(),
+  }),
+  meta: z.object({ title: z.string() }),
+  namespace: "user",
+});
+
+annotation.defineMeta({
+  title: {
+    "user": "User",
+    "user.name": "Name",
+    "user.role": "Role",
+    "user.role.admin": "Administrator",
+    "user.role.member": "Member",
+  },
+});
+
+annotation.getMeta("user.role.admin");
+// { id: 'user.role.admin', title: 'Administrator' }
+
+annotation.getMeta({ id: "user.role", depth: 1 });
+// every option, such as for a dropdown
+
+annotation.getSchema("user.role.admin");
+// z.literal('admin')
+
+annotation.getMeta();
+// every leaf: user.name, user.role.admin and user.role.member, but not user.role
+
+annotation.getMeta({ depth: 1, parents: true });
+// the fields themselves, such as for a form: user.name and user.role
+```
+
+An enum is a parent, and its options are leaves. It stays one inside
+`.nullable()` and `.optional()`, while an enum inside anything else, such as an
+array or a union, gives no ids to its options. The id ends in the value of the
+option, so for `z.enum({ Low: 1 })` it is `user.level.1`, not `user.level.Low`.
+
+An option is no place in the data, so it has no value: `getValue` and `setValue`
+take the id of the enum, and one of an option is a type error and throws. A
+variant picks an enum whole, with all of its options, and its `overrides` can
+name an option. In generated markdown, every option gets a heading under its
+enum, without a code block of its own.
+
+The separator can't appear in an option, since the id could then be read more
+than one way: with the default `'.'`, `annotate` throws for an option such as
+`'v1.2'`. Pass another `separator`, or turn the options off.
+
+### Without ids for options
+
+With `enums: false`, an enum is a leaf like any other field, and only the enum
+itself has meta. Use it when the options have no text of their own, such as a
+list of codes. It goes for every enum in the schema.
+
+```typescript
+const annotation = annotate({
+  schema: z.object({ role: z.enum(["admin", "member"]) }),
+  meta: z.object({ title: z.string() }),
+  namespace: "user",
+  enums: false,
+});
+
+annotation.defineMeta({ title: { "user": "User", "user.role": "Role" } });
+```
+
+### Upgrading from 0.1
+
+Up to 0.1.9, options had no ids. After upgrading, `defineMeta` needs meta for
+every option of every enum, and `getMeta()` gives the options in place of the
+enum. Add `enums: false` to keep an annotation as it was.
 
 ## Values
 
@@ -696,7 +790,7 @@ so an id nested deeper than that gets its title as a line of bold text instead,
 as a stand-in heading; bold text has no anchor, so the table of contents leaves
 those ids out.
 Every leaf, meaning any field that is not a parent, such as a string, number,
-boolean or array, also shows its Zod schema, such as `z.email()`, in a code
+boolean or array, and every enum, but not each of its options, also shows its Zod schema, such as `z.email()`, in a code
 block of its own under its description, in Structure and in Variants. The
 options of an enum or a union are always written one per line, and when there
 are more than 7, only the first 6 are shown, then a comment with how many are
@@ -1177,6 +1271,7 @@ userMocks.variant('email-only').mock('gmail');
 | `meta`      | A Zod object schema for the meta every id gets. It can't have a property called `id`. |
 | `namespace` | The id of the annotation itself, and the start of every other id.                     |
 | `separator` | Optional: the string between the parts of an id, `'.'` by default.                    |
+| `enums`     | Optional: whether every option of a `z.enum()` gets an id too, `true` by default.     |
 | `fallback`  | Optional: values for the meta properties that `defineMeta` may leave out.             |
 
 It returns an annotation with these methods:
@@ -1248,7 +1343,8 @@ would write the same file or add mocks to the same markdown.
 
 - **Wrappers.** Only `.nullable()`, `.optional()`, `.nullish()` and
   `.exactOptional()` around a `z.object()` keep it a parent. With any other,
-  such as `.default()`, it is a leaf.
+  such as `.default()`, it is a leaf. The same goes for a `z.enum()` and the ids
+  of its options.
 - **Recursive schemas.** An object that holds itself would have endless ids, so
   `annotate` throws. Wrap the recursive field in `z.array()` or `z.lazy()` to
   make it a leaf.

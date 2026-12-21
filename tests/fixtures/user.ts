@@ -58,7 +58,11 @@ const annotation = annotate({
 
     // optional: the string between the parts of an id; '.' by default, as in 'user.profile.name'
     separator: '.',
-    
+
+    // optional: whether every option of a z.enum() gets an id of its own, such as 'user.segment.ex5y6'; true by default.
+    // Turned off here, since the options are codes with no text to show for them
+    enums: false,
+
     // used for any meta property that defineMeta leaves out for an id; 
     // a property with no fallback is required for every id
     fallback: {
@@ -244,6 +248,7 @@ const withoutValues = annotate({
     schema: User,
     meta: z.object({ title: z.string() }),
     namespace: 'user',
+    enums: false,
 })
 
 withoutValues.defineMeta({ title: TITLES })

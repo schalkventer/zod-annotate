@@ -54,6 +54,8 @@ function createBare() {
     namespace: 'user',
     meta: Meta,
     fallback: { description: null },
+    // the ids of enum options have tests of their own, in enums.test.ts
+    enums: false,
     schema: User,
   });
 }
@@ -138,7 +140,7 @@ describe('annotate', () => {
   });
 
   it('joins the parts of every id with the separator, a dot by default, as a type and at runtime', () => {
-    const slashed = annotate({ namespace: 'user', meta: Meta, separator: '/', fallback: { description: null }, schema: User });
+    const slashed = annotate({ namespace: 'user', meta: Meta, separator: '/', enums: false, fallback: { description: null }, schema: User });
 
     expectTypeOf<AnnotationId<typeof slashed>>().toEqualTypeOf<
       | 'user'
@@ -678,6 +680,7 @@ describe('defineMocks', () => {
     const annotation = annotate({
       namespace: 'place',
       meta: Meta,
+      enums: false,
       fallback: { description: null },
       schema: z.object({ city: z.string().length(3), country: z.enum(['ZA', 'NL']) }),
     });
@@ -1233,6 +1236,7 @@ describe('__generate_md__ and __generate_json__', () => {
     const annotation = annotate({
       namespace: 'user',
       meta: z.object({ label: z.string(), help: z.string().nullable() }),
+      enums: false,
       fallback: { help: null },
       schema: User,
     });

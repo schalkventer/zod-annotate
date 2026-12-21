@@ -52,25 +52,28 @@ export function annotate<
   const Namespace extends string,
   const Separator extends string = ".",
   const Fallback extends Partial<MetaInput<Meta>> = {},
+  const Enums extends boolean = true,
 >(
-  options: AnnotateOptions<Schema, Meta, Namespace, Separator, Fallback>,
+  options: AnnotateOptions<Schema, Meta, Namespace, Separator, Fallback, Enums>,
 ): Annotation<{
   schema: Schema;
   meta: Meta;
   namespace: Namespace;
   separator: Separator;
+  enums: Enums;
   fallback: keyof Fallback;
   variants: {};
-  field: FieldsOf<Schema, Namespace, Separator>;
+  field: FieldsOf<Schema, Namespace, Separator, Enums>;
 }>;
 export function annotate(options: {
   readonly schema: ZodObject;
   readonly meta: ZodObject;
   readonly namespace: string;
   readonly separator?: string;
+  readonly enums?: boolean;
   readonly fallback?: Values;
 }): unknown {
-  const { schema, meta, namespace, separator = ".", fallback = {} } = options;
+  const { schema, meta, namespace, separator = ".", enums = true, fallback = {} } = options;
 
   if (!(schema instanceof ZodObject)) fail("schema must be a z.object()");
   if (!(meta instanceof ZodObject)) fail("meta must be a z.object() that describes the meta of every id");
@@ -79,7 +82,7 @@ export function annotate(options: {
   if (separator === "") fail("separator can't be empty");
   if (namespace.includes(separator)) fail(`the separator "${separator}" can't appear in the namespace "${namespace}"`);
 
-  const fields = collectFields(schema, namespace, separator);
+  const fields = collectFields(schema, namespace, separator, enums);
 
   const properties = Object.keys(meta.shape);
 
@@ -136,7 +139,9 @@ export function annotate(options: {
   function createVariant({ variant: name, pick, meta: own, overrides = {} }: VariantOptions) {
     const where = `the variant "${name}"`;
 
-    for (const id of pick) fieldAt(fields, id);
+    for (const id of pick) {
+      if (fieldAt(fields, id).option) fail(`${where} picks "${id}", which is one option of an enum; pick the whole enum instead`);
+    }
 
     checkProperties(own, `the meta of ${where}`);
     checkProperties(overrides, `overrides of ${where}`);
@@ -165,7 +170,7 @@ export function annotate(options: {
     }
 
     const keptSchema = trim(schema, namespace);
-    const keptFields = collectFields(keptSchema, namespace, separator);
+    const keptFields = collectFields(keptSchema, namespace, separator, enums);
     const variantMeta = createMeta(name, `the meta of ${where}`, (property) => own[property]);
 
     /** The schema with only the kept ids; whatever is kept whole stays the schema it was. */
@@ -395,7 +400,7 @@ function createReader(view: View, namespace: string, separator: string, recordsO
       }
 
       const { data, id = namespace, strict = true } = typeof query === "string" ? { data: query } : query;
-      const { path } = fieldAt(fields, id);
+      const path = pathOf(fields, id);
 
       let value = startOf(records, data, namespace);
 
@@ -418,13 +423,20 @@ function createReader(view: View, namespace: string, separator: string, recordsO
         return strict ? failMissing(id) : { [key]: replace(undefined, rest, false) };
       };
 
-      return replace(data, fieldAt(fields, id).path, true);
+      return replace(data, pathOf(fields, id), true);
     },
   };
 }
 
 function fieldAt(fields: Fields, id: string): Field {
   return fields.get(id) ?? fail(`"${id}" is not one of these ids: ${[...fields.keys()].join(", ")}`);
+}
+
+/** Where in the data the value of a field is; an option of an enum has none. */
+function pathOf(fields: Fields, id: string): readonly string[] {
+  const { path, option } = fieldAt(fields, id);
+
+  return option ? fail(`"${id}" is one option of an enum, so it has no value of its own; use the id of the enum instead`) : path;
 }
 
 /** Where `getValue` starts: the record with the id in `data` if `defineValues` set any, or else `data` itself. */

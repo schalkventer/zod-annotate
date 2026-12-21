@@ -1,4 +1,4 @@
-import type { Field } from "./fields";
+import { objectOf, type Field } from "./fields";
 import { fail, isRecord, type Example, type Internals, type MetaRecord } from "./internals";
 import { printJson, printSchema } from "./print";
 
@@ -47,7 +47,8 @@ export function renderMarkdown(
 
     addHeading(level, title, depth);
     blocks.push(`\`${field.id}\``, ...description);
-    if (!field.parent) blocks.push(codeBlock(printSchema(field.schema), "ts"));
+    // an enum shows its schema although it is a parent, and its options are in there already
+    if (!field.option && objectOf(field.schema) === undefined) blocks.push(codeBlock(printSchema(field.schema), "ts"));
   }
 
   const root = textOf(base.metaOf(namespace));

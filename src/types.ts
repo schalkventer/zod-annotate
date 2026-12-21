@@ -11,6 +11,8 @@ export interface AnnotationTypes {
   meta: z.ZodObject;
   namespace: string;
   separator: string;
+  /** Whether the options of every enum have ids too. */
+  enums: boolean;
   /** The meta properties that have a fallback. */
   fallback: PropertyKey;
   /** The name of every variant, mapped to the ids it picks. */
@@ -40,39 +42,83 @@ export interface FieldType {
   id: string;
   schema: unknown;
   parent: boolean;
+  /** Whether it is one option of an enum, which has meta and a schema, but no value. */
+  option: boolean;
   /** The id itself, its parent, its grandparent and so on, so `line[n]` is the id n levels up. */
   line: readonly string[];
 }
 
 /**
  * A union with one member for a schema and one for everything below it. `Written` is the schema with
- * the `.nullable()` and `.optional()` around it. `any` is a leaf, or its ids would never end.
+ * the `.nullable()` and `.optional()` around it. `any` is a leaf, or its ids would never end. An
+ * enum is a parent of its options, unless `Enums` is false.
  */
 export type FieldsOf<
   Schema,
   Id extends string,
   Separator extends string,
+  Enums extends boolean = true,
   Above extends readonly string[] = [],
   Written = Schema,
 > =
   IsAny<Schema> extends true
     ? Leaf<Id, Written, Above>
     : Schema extends z.ZodObject<infer Shape>
-      ? { id: Id; schema: Written; parent: true; line: [Id, ...Above] } | ChildFields<Shape, Id, Separator, [Id, ...Above]>
+      ? Parent<Id, Written, Above> | ChildFields<Shape, Id, Separator, Enums, [Id, ...Above]>
       : Schema extends z.ZodOptional<infer Inner> | z.ZodExactOptional<infer Inner> | z.ZodNullable<infer Inner>
-        ? FieldsOf<Inner, Id, Separator, Above, Written>
-        : Leaf<Id, Written, Above>;
+        ? FieldsOf<Inner, Id, Separator, Enums, Above, Written>
+        : [Enums, Schema] extends [true, z.ZodEnum]
+          ? EnumFields<z.output<Schema>, Id, Separator, Above, Written>
+          : Leaf<Id, Written, Above>;
+
+type Parent<Id extends string, Schema, Above extends readonly string[]> = {
+  id: Id;
+  schema: Schema;
+  parent: true;
+  option: false;
+  line: [Id, ...Above];
+};
 
 type Leaf<Id extends string, Schema, Above extends readonly string[]> = {
   id: Id;
   schema: Schema;
   parent: false;
+  option: false;
   line: [Id, ...Above];
 };
 
-type ChildFields<Shape, Id extends string, Separator extends string, Above extends readonly string[]> = {
-  [Key in keyof Shape]: FieldsOf<Shape[Key], Join<Id, Separator, Key>, Separator, Above>;
+type ChildFields<
+  Shape,
+  Id extends string,
+  Separator extends string,
+  Enums extends boolean,
+  Above extends readonly string[],
+> = {
+  [Key in keyof Shape]: FieldsOf<Shape[Key], Join<Id, Separator, Key>, Separator, Enums, Above>;
 }[keyof Shape];
+
+/** An enum and its options; one with no options is a leaf. */
+type EnumFields<Value, Id extends string, Separator extends string, Above extends readonly string[], Written> =
+  [Value] extends [never]
+    ? Leaf<Id, Written, Above>
+    : Parent<Id, Written, Above> | OptionFields<Value, Id, Separator, [Id, ...Above]>;
+
+/** One field per option: `Value` is a union, which the condition splits up. */
+type OptionFields<Value, Id extends string, Separator extends string, Above extends readonly string[]> =
+  Value extends string | number
+    ? {
+        id: Join<Id, Separator, Value>;
+        schema: z.ZodLiteral<Value>;
+        parent: false;
+        option: true;
+        line: [Join<Id, Separator, Value>, ...Above];
+      }
+    : never;
+
+/** The ids that are a place in the data, which leaves out the options of an enum. */
+type ValueId<Field extends FieldType> = Extract<Field, { option: false }>["id"];
+
+type OptionId<Field extends FieldType> = Extract<Field, { option: true }>["id"];
 
 type SchemaAt<Field extends FieldType, Id> = Extract<Field, { id: Id }>["schema"];
 
@@ -187,11 +233,16 @@ type AsObject<T> = T extends z.ZodObject ? T : never;
 export type IdOf<Types extends AnnotationTypes> = Types["field"]["id"];
 
 /** One variant, as `defineAllVariants` takes it. */
-export interface VariantDefinition<Meta extends z.ZodObject, Fallback extends PropertyKey, Id extends string> {
+export interface VariantDefinition<
+  Meta extends z.ZodObject,
+  Fallback extends PropertyKey,
+  Id extends string,
+  PickId extends string = Id,
+> {
   /** The name of the variant, unique within the annotation. */
   readonly variant: string;
-  /** The ids it holds: leaves, or parents, which pick every leaf under them. */
-  readonly pick: readonly Id[];
+  /** The ids it holds: leaves, or parents, which pick every leaf under them. An enum is picked whole, never by option. */
+  readonly pick: readonly PickId[];
   /** The meta of the variant itself, which its namespace id gets too. */
   readonly meta: MetaValues<Meta, Fallback>;
   /** Meta that reads differently on this variant, by property and then by id. */
@@ -245,7 +296,8 @@ export type AnnotationId<A extends AnyAnnotation> = IdOf<TypesOf<A>>;
 export type AnnotationVariant<A extends AnyAnnotation> = VariantDefinition<
   TypesOf<A>["meta"],
   TypesOf<A>["fallback"],
-  AnnotationId<A>
+  AnnotationId<A>,
+  ValueId<TypesOf<A>["field"]>
 >;
 
 /** The methods that an annotation and each of its variants share. */
@@ -286,7 +338,7 @@ export interface AnnotationReader<
    * The Zod schema of one id, as it was written, or the schemas `depth` levels below it.
    *
    * With no id, it starts at the root, so `getSchema()` gives the full schema. Arrays hold only
-   * leaves, unless `parents` is true.
+   * leaves, unless `parents` is true. The schema of an option of an enum is a `z.literal()`.
    */
   getSchema<
     Id extends AnyId | Namespace = Namespace,
@@ -309,9 +361,9 @@ export interface AnnotationReader<
    * `defineValues`, the id of one of its records.
    *
    * When a parent on the way there is null or undefined, it throws, or gives null with
-   * `strict: false`.
+   * `strict: false`. An option of an enum has no value of its own.
    */
-  getValue<Id extends AnyId | Namespace = Namespace, Strict extends boolean = true>(query: {
+  getValue<Id extends Exclude<AnyId, OptionId<Field>> | Namespace = Namespace, Strict extends boolean = true>(query: {
     readonly data: z.output<Full> | z.output<Schema> | RecordId<Full>;
     readonly id?: Id;
     readonly strict?: Strict;
@@ -325,7 +377,7 @@ export interface AnnotationReader<
    * `strict: false`. The result is not checked against the schema. After `defineValues`, it throws.
    */
   setValue<
-    Id extends AnyId,
+    Id extends Exclude<AnyId, OptionId<Field>>,
     Data extends z.output<Full> | z.output<Schema>,
     Strict extends boolean = true,
   >(change: {
@@ -394,7 +446,7 @@ interface AnnotationBase<Types extends AnnotationTypes>
     Types["namespace"],
     Types["separator"],
     Types["schema"],
-    FieldsOf<SchemaOfVariant<Types, Name>, Types["namespace"], Types["separator"]>,
+    FieldsOf<SchemaOfVariant<Types, Name>, Types["namespace"], Types["separator"], Types["enums"]>,
     IdOf<Types>
   >;
 
@@ -442,7 +494,12 @@ export interface Annotation<Types extends AnnotationTypes> extends AnnotationBas
    * the variant names, so use what it returns.
    */
   defineAllVariants<
-    const Variants extends readonly VariantDefinition<Types["meta"], Types["fallback"], IdOf<Types>>[],
+    const Variants extends readonly VariantDefinition<
+      Types["meta"],
+      Types["fallback"],
+      IdOf<Types>,
+      ValueId<Types["field"]>
+    >[],
   >(
     variants: Variants & {
       readonly [Index in keyof Variants as Index extends `${number}` ? Index : never]: OnlyKeptOverrides<Types, Variants[Index]>;
@@ -457,6 +514,7 @@ export interface AnnotateOptions<
   Namespace extends string,
   Separator extends string,
   Fallback,
+  Enums extends boolean = true,
 > {
   /** The Zod schema being annotated; the root must be a `z.object()`. */
   readonly schema: Schema;
@@ -466,6 +524,11 @@ export interface AnnotateOptions<
   readonly namespace: Namespace;
   /** The string between the parts of an id; `'.'` by default. */
   readonly separator?: Separator;
+  /**
+   * Whether every option of a `z.enum()` gets an id of its own, below the id of the enum, such as
+   * `'user.role.admin'`; true by default.
+   */
+  readonly enums?: Enums;
   /**
    * Used for any meta property that `defineMeta` leaves out for an id. A property with no fallback
    * is required for every id.

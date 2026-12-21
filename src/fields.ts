@@ -1,4 +1,4 @@
-import { ZodExactOptional, ZodNullable, ZodObject, ZodOptional, type z } from "zod";
+import { literal, ZodEnum, ZodExactOptional, ZodNullable, ZodObject, ZodOptional, type z } from "zod";
 import { fail, isRecord } from "./internals";
 
 /** One id of an annotation, and where it sits in the schema. */
@@ -8,8 +8,10 @@ export interface Field {
   readonly path: readonly string[];
   /** The schema as it was written, `.nullable()` and `.optional()` included. */
   readonly schema: z.core.$ZodType;
-  /** Whether it holds a `z.object()`, so its keys have ids of their own. */
+  /** Whether it has ids below it: the keys of a `z.object()`, or the options of a `z.enum()`. */
   readonly parent: boolean;
+  /** Whether it is one option of a `z.enum()`, which is no place in the data and so holds no value. */
+  readonly option: boolean;
 }
 
 export type Fields = ReadonlyMap<string, Field>;
@@ -25,8 +27,19 @@ export function objectOf(schema: z.core.$ZodType): ZodObject | undefined {
   return isOptionalOrNullable(schema) ? objectOf(schema.unwrap()) : undefined;
 }
 
-/** Every field of a schema by id, parents before their children, in schema order. */
-export function collectFields(root: ZodObject, namespace: string, separator: string): Fields {
+/** The options of the `z.enum()` a field holds, inside any `.nullable()` and `.optional()`; empty for anything else. */
+function optionsOf(schema: z.core.$ZodType): readonly (string | number)[] {
+  // not `schema.options`, which also holds the names that a TypeScript enum maps its numbers back to
+  if (schema instanceof ZodEnum) return [...schema._zod.values].filter((value) => typeof value === "string" || typeof value === "number");
+
+  return isOptionalOrNullable(schema) ? optionsOf(schema.unwrap()) : [];
+}
+
+/**
+ * Every field of a schema by id, parents before their children, in schema order. With `enums`, every
+ * option of a `z.enum()` is a field below it too.
+ */
+export function collectFields(root: ZodObject, namespace: string, separator: string, enums: boolean): Fields {
   const fields = new Map<string, Field>();
 
   const visit = (schema: z.core.$ZodType, id: string, path: readonly string[], ancestors: readonly ZodObject[]): void => {
@@ -44,7 +57,23 @@ export function collectFields(root: ZodObject, namespace: string, separator: str
       );
     }
 
-    fields.set(id, { id, path, schema, parent: object !== undefined });
+    const options = enums ? optionsOf(schema) : [];
+
+    fields.set(id, { id, path, schema, parent: object !== undefined || options.length > 0, option: false });
+
+    for (const value of options) {
+      const option = String(value);
+      const optionId = `${id}${separator}${option}`;
+
+      if (optionId.split(separator).at(-1) !== option) {
+        fail(
+          `the separator "${separator}" can't appear in an option of an enum, or overlap with one, as in "${optionId}". ` +
+            "Pass another separator, or enums: false to give options no ids.",
+        );
+      }
+
+      fields.set(optionId, { id: optionId, path: [...path, option], schema: literal(value), parent: false, option: true });
+    }
 
     if (!object) return;
 

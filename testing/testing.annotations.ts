@@ -79,6 +79,9 @@ const TITLES: Record<Identifier, string> = {
 
   "station.wmo": "WMO Metadata",
   "station.wmo.setup": "Setup",
+  "station.wmo.setup.fixed": "Fixed",
+  "station.wmo.setup.mobile": "Mobile",
+  "station.wmo.setup.ship": "Ship",
   "station.wmo.altitude": "Altitude",
   "station.wmo.altitude.station": "Station Altitude",
   "station.wmo.altitude.barometer": "Barometer Altitude",
@@ -86,6 +89,10 @@ const TITLES: Record<Identifier, string> = {
   "station.wmo.locations.latitude": "Latitude",
   "station.wmo.locations.longitude": "Longitude",
   "station.wmo.accuracy": "Altitude Accuracy",
+  "station.wmo.accuracy.excellent": "Excellent",
+  "station.wmo.accuracy.good": "Good",
+  "station.wmo.accuracy.fair": "Fair",
+  "station.wmo.accuracy.poor": "Poor",
   "station.wmo.identifiers": "Identifiers",
   "station.wmo.identifiers.legacy": "Legacy Identifiers",
   "station.wmo.identifiers.legacy.block": "Block Number",
@@ -117,6 +124,9 @@ const DESCRIPTIONS: Record<Identifier, string> = {
     "The World Meteorological Organization (WMO) related details of the station, including its location and identifiers.",
 
   "station.wmo.setup": "Whether the station is fixed, mobile or on a ship.",
+  "station.wmo.setup.fixed": "The station stays in one place.",
+  "station.wmo.setup.mobile": "The station can be moved from place to place.",
+  "station.wmo.setup.ship": "The station is on a ship.",
 
   "station.wmo.altitude":
     "The altitude of the station and of its barometer, in metres above MSL (Mean Sea Level).",
@@ -137,11 +147,11 @@ const DESCRIPTIONS: Record<Identifier, string> = {
     "Longitude of the station in decimal degrees, from -180 (west) to 180 (east).",
 
   "station.wmo.accuracy":
-    "How accurate the altitude of the station is. As per the BUFR specification, the values represent the following:\n\n" +
-    "- `excellent`: < 3m\n" +
-    "- `good`: 3m - 10m\n" +
-    "- `fair`: 10m - 20m\n" +
-    "- `poor`: > 20m",
+    "How accurate the altitude of the station is, as per the BUFR specification.",
+  "station.wmo.accuracy.excellent": "< 3m",
+  "station.wmo.accuracy.good": "3m - 10m",
+  "station.wmo.accuracy.fair": "10m - 20m",
+  "station.wmo.accuracy.poor": "> 20m",
 
   "station.wmo.identifiers":
     "The identifiers assigned to the station, including its legacy and WIGOS identifiers.",
