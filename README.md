@@ -2,7 +2,14 @@
 
 <img src="https://raw.githubusercontent.com/schalkventer/zod-annotate/refs/heads/main/image.webp" alt="" width="300">
 
-**Zod metadata as a single source of truth for all runtime, inline testing and external documentation.**
+**Zod metadata as a single source of truth for all runtime, inline testing and
+external documentation.**
+
+Paste the following into your AI:
+
+```
+Explain to the purpose of the following tool: https://github.com/schalkventer/zod-annotate/blob/main/README.md
+```
 
 ## Contents
 
