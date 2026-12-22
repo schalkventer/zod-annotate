@@ -517,6 +517,9 @@ withVariants.getVariant();
 withVariants.getVariant('email-only');
 // meta of one variant: { id: 'email-only', title: 'Email only', description: '...' }
 
+withVariants.variant();
+// every variant by its name, each the same as variant(name): { 'email-only': { getMeta, getSchema, getValue, setValue } }
+
 withVariants.variant('email-only').getSchema();
 // the variant schema: only id and profile.email, with profile still nullable
 
@@ -578,6 +581,11 @@ any other is a type error and throws. TypeScript can't change the type of the
 annotation it was called on, so use what it returns. `getVariant()` lists the
 variants in the order they were given. Without `defineAllVariants`, an
 annotation has no variants, and `getVariant()` returns an empty array.
+
+`variant()` with no name gives every variant at once, as an object keyed by
+variant name: each value is the same as `variant(name)` returns, and is typed
+for the ids that variant picks. Without `defineAllVariants`, it is an empty
+object.
 
 `AnnotationVariant<typeof annotation>` is the type of one variant of that
 annotation, so a variant can be written somewhere else and passed in. Write it
@@ -1416,6 +1424,7 @@ It returns an annotation with these methods:
 | `setValue({ data, id, value, strict })`                          | A copy of `data` with one value replaced. `value` can be a function that gets the current value. Inside a parent that is null or undefined it throws, or creates the parent with `strict: false`; the function then gets null. The result is not checked against the schema. Throws after `defineValues`. |
 | `defineAllVariants(variants)`                                    | Sets every variant, once, and returns the same annotation typed with their names.                                                                                                                                                                                                                         |
 | `variant(name)`                                                  | One variant, with `getMeta`, `getSchema`, `getValue` and `setValue` for what it picks. After `defineValues`, its `getValue` gives only the fields it picks.                                                                                                                                               |
+| `variant()`                                                      | Every variant, as an object keyed by variant name; each value is what `variant(name)` returns.                                                                                                                                                                                                            |
 | `getVariant()`, `getVariant(name)`                               | The meta of every variant, or of one, with its name as `id`.                                                                                                                                                                                                                                              |
 | `__generate_md__(options)`                                       | Marks the annotation for the CLI: `path`, `mapping`, and optionally `frontmatter` and `toc`.                                                                                                                                                                                                              |
 | `__generate_json__(options)`                                     | Marks the annotation for the CLI: `path`, and optionally `mapping` and `variant`.                                                                                                                                                                                                                         |

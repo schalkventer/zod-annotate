@@ -316,6 +316,9 @@ withVariants.getVariant();
 withVariants.getVariant('email-only');
 // meta of one variant: { id: 'email-only', title: 'Email only', description: '...' }
 
+withVariants.variant();
+// every variant by its name, each the same as variant(name): { 'email-only': { getMeta, getSchema, getValue, setValue } }
+
 withVariants.variant('email-only').getSchema();
 // the variant schema: only id and profile.email, with profile still nullable
 

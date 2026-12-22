@@ -336,10 +336,13 @@ export function annotate(options: {
       return annotation;
     },
 
-    variant(name: string) {
-      const variant = variantAt(name);
+    variant(name?: string) {
+      const readerOf = (variant: ReturnType<typeof createVariant>) =>
+        createReader(variant, namespace, separator, variant.recordsOf);
 
-      return createReader(variant, namespace, separator, variant.recordsOf);
+      return name === undefined
+        ? Object.fromEntries([...(variants ?? [])].map(([variantName, variant]) => [variantName, readerOf(variant)]))
+        : readerOf(variantAt(name));
     },
 
     getVariant: (name?: string) =>

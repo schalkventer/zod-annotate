@@ -474,6 +474,17 @@ type SchemaResult<
     ? LeavesUnless<Parents, FieldsBelow<Field, Id, Depth>>["schema"][]
     : never;
 
+/** The methods of one variant of an annotation, over the ids it picks. */
+type VariantReader<Types extends AnnotationTypes, Name extends keyof Types["variants"]> = AnnotationReader<
+  SchemaOfVariant<Types, Name>,
+  Types["meta"],
+  Types["namespace"],
+  Types["separator"],
+  Types["schema"],
+  FieldsOf<SchemaOfVariant<Types, Name>, Types["namespace"], Types["separator"], Types["enums"], Types["exclude"]>,
+  IdOf<Types>
+>;
+
 /** What every annotation has, with or without variants. */
 interface AnnotationBase<Types extends AnnotationTypes>
   extends AnyAnnotation,
@@ -493,18 +504,10 @@ interface AnnotationBase<Types extends AnnotationTypes>
    */
   defineValues<const Ids extends readonly RecordId<Types["schema"]>[]>(values: ValuesDefinition<Types["schema"], Ids>): void;
 
+  /** Every variant by its name, each with the same methods, for the ids it picks. */
+  variant(): { readonly [Name in keyof Types["variants"] & string]: VariantReader<Types, Name> };
   /** One variant, with the same methods, for the ids it picks. */
-  variant<Name extends keyof Types["variants"] & string>(
-    name: Name,
-  ): AnnotationReader<
-    SchemaOfVariant<Types, Name>,
-    Types["meta"],
-    Types["namespace"],
-    Types["separator"],
-    Types["schema"],
-    FieldsOf<SchemaOfVariant<Types, Name>, Types["namespace"], Types["separator"], Types["enums"], Types["exclude"]>,
-    IdOf<Types>
-  >;
+  variant<Name extends keyof Types["variants"] & string>(name: Name): VariantReader<Types, Name>;
 
   /** The meta of every variant, in the order they were given, each with its name as id. */
   getVariant(): MetaOf<Types["meta"], keyof Types["variants"] & string>[];

@@ -899,6 +899,28 @@ describe('variants', () => {
     });
   });
 
+  it('returns every variant by its name when given no name, each the same as variant(name), in the order given', () => {
+    const annotation = createAnnotation().defineAllVariants([
+      { variant: 'id-only', pick: ['user.id'], meta: { title: 'ID only' } },
+      { variant: 'email-only', pick: ['user.profile.email'], meta: { title: 'Email only' } },
+    ]);
+    const all = annotation.variant();
+
+    expect(Object.keys(all)).toEqual(['id-only', 'email-only']);
+    expect(all['id-only'].getMeta()).toEqual(annotation.variant('id-only').getMeta());
+    expect(all['email-only'].getMeta('user')).toEqual({ id: 'user', title: 'Email only', description: null });
+    expect(all['email-only'].getSchema()).toBe(annotation.variant('email-only').getSchema());
+
+    expectTypeOf(all['id-only']).toEqualTypeOf(annotation.variant('id-only'));
+    expectTypeOf(all['email-only'].getMeta().map((meta) => meta.id)).toEqualTypeOf<Array<'user.profile.email'>>();
+    // @ts-expect-error: 'missing' is not one of its variants
+    expect(all.missing).toBeUndefined();
+  });
+
+  it('returns no variants from variant() for an annotation without any', () => {
+    expect(createAnnotation().variant()).toEqual({});
+  });
+
   it('applies the same meta rules to variants: title is required, description falls back to null', () => {
     expect(() =>
       createAnnotation().defineAllVariants([
