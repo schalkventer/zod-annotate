@@ -212,7 +212,7 @@ annotation.getMeta({ id: 'user.profile', depth: 2 });
 
 
 annotation.getSchema();
-// the full schema
+// the full schema, with variant: z.null().optional() added to its root, which tells it apart from its variants
 
 annotation.getSchema('user');
 // same as getSchema(): the namespace gives the full schema
@@ -320,7 +320,21 @@ withVariants.variant();
 // every variant by its name, each the same as variant(name): { 'email-only': { getMeta, getSchema, getValue, setValue } }
 
 withVariants.variant('email-only').getSchema();
-// the variant schema: only id and profile.email, with profile still nullable
+// the variant schema: only id and profile.email, with profile still nullable,
+// and the name of the variant at its root, as variant: z.literal('email-only')
+
+withVariants.getUnion();
+// one z.discriminatedUnion() of every variant schema, told apart by variant, such as 'email-only'
+
+withVariants.getUnion({ base: true });
+// optional base: true adds the full schema first, for a value whose variant is null or left out
+
+withVariants.getRecord();
+// one z.object() with the name of every variant as key and its schema as value: { 'email-only': ... },
+// so the value under 'email-only' holds variant: 'email-only' too
+
+withVariants.getRecord({ base: true });
+// optional base: true adds the full schema first, under 'user', the namespace
 
 withVariants.__generate_md__({
     // the file it writes, file name included: './' or '../' is relative to this file;

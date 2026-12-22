@@ -103,24 +103,24 @@ describe("config variants", () => {
     const cityOnly = mocks.variant("city-only");
     const base = mocks.mock("default", 42);
 
-    expect(cityOnly.mock("default", 42)).toEqual({ id: base.id, place: { city: base.place?.city } });
+    expect(cityOnly.mock("default", 42)).toEqual({ id: base.id, place: { city: base.place?.city }, variant: "city-only" });
 
     const withEmpty = mocks.defineMock({ id: "empty", mock: () => ({ place: null }) });
 
-    expect(withEmpty.variant("city-only").mock("empty", 42)).toEqual({ id: base.id, place: null });
+    expect(withEmpty.variant("city-only").mock("empty", 42)).toEqual({ id: base.id, place: null, variant: "city-only" });
   });
 
   it("builds its own mocks from its own default mock, and replaces a base mock on that variant only", () => {
     const mocks = config(createStation()).defineMock({ id: "other", mock: () => ({ id: "base" }) });
     const cityOnly = mocks.variant("city-only").defineMock({ id: "paarl", mock: () => ({ place: { city: "Paarl" } }) });
 
-    expect(cityOnly.mock("paarl", 42)).toEqual({ id: mocks.mock("default", 42).id, place: { city: "Paarl" } });
+    expect(cityOnly.mock("paarl", 42)).toEqual({ id: mocks.mock("default", 42).id, place: { city: "Paarl" }, variant: "city-only" });
     expectTypeOf(cityOnly.mock).parameter(0).toEqualTypeOf<"default" | "other" | "paarl" | undefined>();
 
     cityOnly.defineMock({ id: "other", mock: () => ({ id: "variant" }) });
 
     expect(cityOnly.mock("other").id).toBe("variant");
-    expect(mocks.variant("id-only").mock("other")).toEqual({ id: "base" });
+    expect(mocks.variant("id-only").mock("other")).toEqual({ id: "base", variant: "id-only" });
     expect(mocks.mock("other").id).toBe("base");
   });
 
@@ -177,7 +177,7 @@ describe("config __generate_md__ and __generate_json__", () => {
       ["fixed", "id-only"],
     ]);
     expect(md?.[1]?.value).toEqual(withOther.mock("other", 1));
-    expect(json).toEqual([{ name: "fixed", value: { id: "1" } }]);
+    expect(json).toEqual([{ name: "fixed", value: { id: "1", variant: "id-only" } }]);
   });
 
   it("gives the same mocks on any day, also when one of them uses dates from Faker itself", () => {

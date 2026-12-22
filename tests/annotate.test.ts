@@ -93,6 +93,13 @@ function createWithVariant() {
   ]);
 }
 
+function createWithTwo() {
+  return createAnnotation().defineAllVariants([
+    { variant: 'id-only', pick: ['user.id'], meta: { title: 'ID only' } },
+    { variant: 'email-only', pick: ['user.id', 'user.profile.email'], meta: { title: 'Email only' } },
+  ]);
+}
+
 function expectSameSchemaInstances(actual: z.ZodType[], expected: z.ZodType[]) {
   expect(actual).toHaveLength(expected.length);
   actual.forEach((schema, index) => expect(schema).toBe(expected[index]));
@@ -447,7 +454,7 @@ describe('getMeta', () => {
 
     expect(annotation.getMeta('user')).toEqual({ id: 'user', title: 'User', description: 'A person using the app' });
     expect(annotation.getMeta({ id: 'user', depth: 1 })).toEqual(annotation.getMeta({ depth: 1 }));
-    expect(annotation.getSchema({ id: 'user' })).toBe(User);
+    expect(annotation.getSchema({ id: 'user' })).toBe(annotation.getSchema());
   });
 
   it('treats a z.object() inside .nullable() or .optional() as a parent, whose keys get ids of their own', () => {
@@ -479,8 +486,17 @@ describe('getMeta', () => {
 });
 
 describe('getSchema', () => {
-  it('returns the schema passed to annotate when given no identifier', () => {
-    expect(createAnnotation().getSchema()).toBe(User);
+  it('returns the schema passed to annotate, with an optional null variant at its root, when given no identifier', () => {
+    const schema = createAnnotation().getSchema();
+
+    expect(Object.keys(schema.shape)).toEqual([...Object.keys(User.shape), 'variant']);
+    expect(schema.shape.profile).toBe(User.shape.profile);
+    expectTypeOf(schema.shape.variant).toEqualTypeOf<z.ZodOptional<z.ZodNull>>();
+    expect(schema.parse(user)).toEqual(user);
+    expect(schema.parse({ ...user, variant: null })).toEqual({ ...user, variant: null });
+    expect(schema.safeParse({ ...user, variant: 'email-only' }).success).toBe(false);
+    // values of the annotation itself leave it out
+    expect(defineMocks(createAnnotation()).mock('default', 1)).not.toHaveProperty('variant');
   });
 
   it('treats a call with no id as the annotation itself, so depth counts from the root', () => {
@@ -941,11 +957,50 @@ describe('variants', () => {
   it('keeps only the picked identifiers, and the parents they need, in the variant schema', () => {
     const schema = createWithVariant().variant('email-only').getSchema();
 
-    expect(schema.parse({ id: '1', profile: { email: 'info@gmail.com', name: 'Ann' } })).toEqual({
+    expect(schema.parse({ id: '1', profile: { email: 'info@gmail.com', name: 'Ann' }, variant: 'email-only' })).toEqual({
       id: '1',
       profile: { email: 'info@gmail.com' },
+      variant: 'email-only',
     });
-    expect(schema.safeParse({ id: '1', profile: {} }).success).toBe(false);
+    expect(schema.safeParse({ id: '1', profile: {}, variant: 'email-only' }).success).toBe(false);
+  });
+
+  it('adds the name of the variant to the root of its schema as a z.literal(), so its variants make a discriminated union', () => {
+    const annotation = createAnnotation().defineAllVariants([
+      { variant: 'id-only', pick: ['user.id'], meta: { title: 'ID only' } },
+      { variant: 'email-only', pick: ['user.id', 'user.profile.email'], meta: { title: 'Email only' } },
+    ]);
+    const schema = annotation.variant('email-only').getSchema();
+
+    expect(schema.shape.variant.value).toBe('email-only');
+    expectTypeOf(schema.shape.variant).toEqualTypeOf<z.ZodLiteral<'email-only'>>();
+    expect(schema.safeParse({ id: '1', profile: { email: 'a@b.co' } }).success).toBe(false);
+    expect(schema.safeParse({ id: '1', profile: { email: 'a@b.co' }, variant: 'id-only' }).success).toBe(false);
+
+    const UserVariant = z.discriminatedUnion('variant', [
+      annotation.variant('id-only').getSchema(),
+      annotation.variant('email-only').getSchema(),
+    ]);
+    const value = UserVariant.parse({ variant: 'email-only', id: '1', profile: { email: 'a@b.co', name: 'Ann' } });
+
+    expect(value).toEqual({ id: '1', profile: { email: 'a@b.co' }, variant: 'email-only' });
+    expectTypeOf(value).toEqualTypeOf<{ id: string; variant: 'id-only' } | { id: string; profile: { email: string }; variant: 'email-only' }>();
+  });
+
+  it('gives variant no id, so no meta, on the annotation itself or a variant', () => {
+    const annotation = createWithVariant();
+
+    expect(annotation.getSchema({ depth: 1, parents: true })).toHaveLength(3);
+    expect(annotation.variant('email-only').getSchema({ depth: 1, parents: true })).toHaveLength(2);
+    expect(annotation.getMeta({ parents: true }).map((meta) => meta.id)).not.toContain('user.variant');
+  });
+
+  it('throws for a schema with a field called variant at its root, since getSchema() adds one there', () => {
+    const meta = z.object({ title: z.string() });
+
+    expect(() => annotate({ namespace: 'a', meta, schema: z.object({ id: z.string(), variant: z.string() }) })).toThrow('"variant"');
+    // deeper down, it is a field like any other
+    expect(() => annotate({ namespace: 'a', meta, schema: z.object({ b: z.object({ variant: z.string() }) }) })).not.toThrow();
   });
 
   it('uses the same field schema as the base annotation for a picked identifier', () => {
@@ -1107,6 +1162,102 @@ describe('variants', () => {
   });
 });
 
+describe('getUnion', () => {
+  it('holds the schema of every variant, in the order they were given, told apart by variant', () => {
+    const annotation = createWithTwo();
+    const union = annotation.getUnion();
+
+    expectSameSchemaInstances([...union.options], [annotation.variant('id-only').getSchema(), annotation.variant('email-only').getSchema()]);
+    expect(union.parse({ ...user, variant: 'email-only' })).toEqual({ id: user.id, profile: { email: user.profile.email }, variant: 'email-only' });
+    expect(union.parse({ id: 'u_2', variant: 'id-only' })).toEqual({ id: 'u_2', variant: 'id-only' });
+    // the annotation itself is not in it, so a value needs the name of a variant
+    expect(union.safeParse(user).success).toBe(false);
+    expect(union.safeParse({ ...user, variant: null }).success).toBe(false);
+    expect(union.safeParse({ ...user, variant: 'missing' }).success).toBe(false);
+    expectTypeOf<z.output<typeof union>['variant']>().toEqualTypeOf<'id-only' | 'email-only'>();
+  });
+
+  it('puts the schema of the annotation itself first with base: true, for a value whose variant is null or left out', () => {
+    const annotation = createWithTwo();
+    const union = annotation.getUnion({ base: true });
+
+    expectSameSchemaInstances(
+      [...union.options],
+      [annotation.getSchema(), annotation.variant('id-only').getSchema(), annotation.variant('email-only').getSchema()],
+    );
+    expect(union.parse(user)).toEqual(user);
+    expect(union.parse({ ...user, variant: null })).toEqual({ ...user, variant: null });
+    expect(union.parse({ ...user, variant: 'email-only' })).toEqual({ id: user.id, profile: { email: user.profile.email }, variant: 'email-only' });
+    // without its name, a value of a variant is checked as one of the annotation itself
+    expect(union.safeParse({ id: 'u_2' }).success).toBe(false);
+  });
+
+  it('types its value as a union that narrows on variant', () => {
+    const value = createWithTwo().getUnion({ base: true }).parse(user);
+
+    if (value.variant === 'email-only') expectTypeOf(value.profile).toEqualTypeOf<{ email: string }>();
+    else if (value.variant === 'id-only') expectTypeOf(value).toEqualTypeOf<{ id: string; variant: 'id-only' }>();
+    else expectTypeOf(value.segment).toEqualTypeOf<z.output<typeof User>['segment']>();
+  });
+
+  it('throws without variants, unless base is true', () => {
+    const annotation = createAnnotation();
+
+    expect(() => annotation.getUnion()).toThrow('base: true');
+    expectSameSchemaInstances([...annotation.getUnion({ base: true }).options], [annotation.getSchema()]);
+    expect(annotation.getUnion({ base: true }).parse(user)).toEqual(user);
+  });
+});
+
+describe('getRecord', () => {
+  it('keys the schema of every variant by its name, in the order they were given', () => {
+    const annotation = createWithTwo();
+    const { shape } = annotation.getRecord();
+
+    expect(Object.keys(shape)).toEqual(['id-only', 'email-only']);
+    expect(shape['id-only']).toBe(annotation.variant('id-only').getSchema());
+    expect(shape['email-only']).toBe(annotation.variant('email-only').getSchema());
+    expectTypeOf<keyof typeof shape>().toEqualTypeOf<'id-only' | 'email-only'>();
+  });
+
+  it('parses a value for every key, in each of which a variant holds its name', () => {
+    const record = createWithTwo().getRecord();
+    const value = {
+      'id-only': { id: user.id, variant: 'id-only' },
+      'email-only': { id: user.id, profile: { email: user.profile.email }, variant: 'email-only' },
+    } as const;
+
+    expect(record.parse(value)).toEqual(value);
+    expect(record.safeParse({ ...value, 'id-only': { id: user.id } }).success).toBe(false);
+    expect(record.safeParse({ 'id-only': value['id-only'] }).success).toBe(false);
+    expectTypeOf<z.output<typeof record>['id-only']>().toEqualTypeOf<{ id: string; variant: 'id-only' }>();
+  });
+
+  it('keys the schema of the annotation itself first by its namespace with base: true', () => {
+    const annotation = createWithTwo();
+    const record = annotation.getRecord({ base: true });
+
+    expect(Object.keys(record.shape)).toEqual(['user', 'id-only', 'email-only']);
+    expect(record.shape.user).toBe(annotation.getSchema());
+    expectTypeOf<keyof typeof record.shape>().toEqualTypeOf<'user' | 'id-only' | 'email-only'>();
+    expectTypeOf<z.output<typeof record>['user']['segment']>().toEqualTypeOf<z.output<typeof User>['segment']>();
+  });
+
+  it('is an empty object without variants, unless base is true', () => {
+    const annotation = createAnnotation();
+
+    expect(annotation.getRecord().parse({})).toEqual({});
+    expect(annotation.getRecord({ base: true }).shape).toEqual({ user: annotation.getSchema() });
+  });
+
+  it('throws with base: true for a variant called like the namespace, since both would need that key', () => {
+    const annotation = createAnnotation().defineAllVariants([{ variant: 'user', pick: ['user.id'], meta: { title: 'User' } }]);
+
+    expect(annotation.getRecord().shape.user).toBe(annotation.variant('user').getSchema());
+    expect(() => annotation.getRecord({ base: true })).toThrow('"user"');
+  });
+});
+
 describe('variant mocks', () => {
   it('trims the base mock with the same name and seed to the pick', () => {
     const mocks = defineMocks(createWithVariant());
@@ -1115,6 +1266,7 @@ describe('variant mocks', () => {
     expect(mocks.variant('email-only').mock('default', 42)).toEqual({
       id: base.id,
       profile: { email: base.profile.email },
+      variant: 'email-only',
     });
     expect(mocks.variant('email-only').mock(undefined, 42)).toEqual(
       mocks.variant('email-only').mock('default', 42),
@@ -1129,6 +1281,7 @@ describe('variant mocks', () => {
     expect(mocks.variant('email-only').mock('gmail', 42)).toEqual({
       id: mocks.mock('gmail', 42).id,
       profile: { email: 'info@gmail.com' },
+      variant: 'email-only',
     });
   });
 
@@ -1211,7 +1364,7 @@ describe('variant mocks', () => {
       { mocks: { empty: (x) => ({ ...x, profile: null }) } },
     );
 
-    expect(mocks.variant('email-only').mock('empty', 42)).toEqual({ id: mocks.mock('empty', 42).id, profile: null });
+    expect(mocks.variant('email-only').mock('empty', 42)).toEqual({ id: mocks.mock('empty', 42).id, profile: null, variant: 'email-only' });
   });
 });
 
@@ -1223,6 +1376,7 @@ describe('__generate_md__ and __generate_json__', () => {
 
   it('does nothing at runtime, only marking the annotation for the zod-annotate CLI to write into a file', () => {
     const annotation = createWithVariant();
+    const schema = annotation.getSchema();
     const meta = annotation.getMeta({ parents: true });
     const variants = annotation.getVariant();
 
@@ -1230,7 +1384,7 @@ describe('__generate_md__ and __generate_json__', () => {
     expect(annotation.__generate_json__({ path: 'docs/user.json' })).toBeUndefined();
     expect(annotation.getMeta({ parents: true })).toEqual(meta);
     expect(annotation.getVariant()).toEqual(variants);
-    expect(annotation.getSchema()).toBe(User);
+    expect(annotation.getSchema()).toBe(schema);
   });
 
   it('takes a path, and a mapping that is required for markdown and optional for json, checked as types since they do nothing at runtime', () => {

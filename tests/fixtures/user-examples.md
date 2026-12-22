@@ -73,6 +73,7 @@ Variant: `email-only`
   "id": "2e0b1a9a-8104-4398-a130-e0f1c668ec5f",
   "profile": {
     "email": "info@gmail.com"
-  }
+  },
+  "variant": "email-only"
 }
 ```

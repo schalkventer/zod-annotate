@@ -341,15 +341,17 @@ describe("variants after defineValues", () => {
     const variant = annotation.variant("names");
 
     expect(variant.getValue()).toStrictEqual([
-      { id: "u1", profile: { name: "Ana" } },
-      { id: "u2", profile: null },
+      { id: "u1", profile: { name: "Ana" }, variant: "names" },
+      { id: "u2", profile: null, variant: "names" },
     ]);
-    expect(variant.getValue("u1")).toStrictEqual({ id: "u1", profile: { name: "Ana" } });
-    expect(variant.getValue("u2")).toStrictEqual({ id: "u2", profile: null });
+    expect(variant.getValue("u1")).toStrictEqual({ id: "u1", profile: { name: "Ana" }, variant: "names" });
+    expect(variant.getValue("u2")).toStrictEqual({ id: "u2", profile: null, variant: "names" });
     expect(variant.getValue({ data: "u1", id: "user.profile.name" })).toBe("Ana");
     expect(variant.getValue({ data: "u2", id: "user.profile.name", strict: false })).toBeNull();
-    expectTypeOf(variant.getValue()).toEqualTypeOf<{ id: string; profile: { name: string } | null }[]>();
-    expectTypeOf(variant.getValue("u1")).toEqualTypeOf<{ id: string; profile: { name: string } | null }>();
+    expectTypeOf(variant.getValue()).toEqualTypeOf<{ id: string; profile: { name: string } | null; variant: "names" }[]>();
+    expectTypeOf(variant.getValue("u1")).toEqualTypeOf<{ id: string; profile: { name: string } | null; variant: "names" }>();
+    // what getValue gives fits the schema of the variant
+    expect(variant.getValue().every((record) => variant.getSchema().safeParse(record).success)).toBe(true);
     // the annotation itself still gives every field
     expect(annotation.getValue("u1")).toHaveProperty("role", "admin");
   });
@@ -371,11 +373,11 @@ describe("variants after defineValues", () => {
 
     defineTwo(annotation);
 
-    expect(variant.getValue("u1")).toStrictEqual({ id: "u1", profile: { name: "Ana" } });
+    expect(variant.getValue("u1")).toStrictEqual({ id: "u1", profile: { name: "Ana" }, variant: "names" });
 
     annotation.defineValues({ id: ["u3"], role: { u3: "member" }, profile: { u3: { name: "Cy", address: { city: "Worcester" } } } });
 
-    expect(variant.getValue()).toStrictEqual([{ id: "u3", profile: { name: "Cy" } }]);
+    expect(variant.getValue()).toStrictEqual([{ id: "u3", profile: { name: "Cy" }, variant: "names" }]);
   });
 
   it("work the same when defineValues is called before defineAllVariants", () => {
@@ -384,6 +386,6 @@ describe("variants after defineValues", () => {
       .defineAllVariants([{ variant: "names", pick: ["user.id", "user.profile.name"], meta: { title: "Names" } }])
       .variant("names");
 
-    expect(variant.getValue("u1")).toStrictEqual({ id: "u1", profile: { name: "Ana" } });
+    expect(variant.getValue("u1")).toStrictEqual({ id: "u1", profile: { name: "Ana" }, variant: "names" });
   });
 });

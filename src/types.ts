@@ -278,10 +278,62 @@ type VariantShape<Shape, Id extends string, Separator extends string, Pick exten
 
 type AsSchema<T> = T extends z.core.$ZodType ? T : never;
 
-/** The schema of one variant of an annotation. */
-export type SchemaOfVariant<Types extends AnnotationTypes, Name extends keyof Types["variants"]> = AsObject<
+/** The schema of one variant of an annotation, without its name. */
+type PickedSchema<Types extends AnnotationTypes, Name extends keyof Types["variants"]> = AsObject<
   VariantSchema<Types["schema"], Types["namespace"], Types["separator"], Types["variants"][Name]>
 >;
+
+/** A schema with `Tag` under `variant` at its root, next to its fields. */
+type WithVariantKey<Schema, Tag extends z.core.$ZodType> =
+  Schema extends z.ZodObject<infer Shape, infer Config> ? z.ZodObject<Simplify<Shape & { variant: Tag }>, Config> : never;
+
+/** The schema of the annotation itself, as `getSchema()` gives it: `variant` is null, or left out. */
+export type SchemaOfBase<Types extends AnnotationTypes> = WithVariantKey<Types["schema"], z.ZodOptional<z.ZodNull>>;
+
+/** The schema of one variant of an annotation: the ids it picks, and its name under `variant`. */
+export type SchemaOfVariant<Types extends AnnotationTypes, Name extends keyof Types["variants"]> = WithVariantKey<
+  PickedSchema<Types, Name>,
+  z.ZodLiteral<Name & string>
+>;
+
+/** The schema of every variant, as a union. */
+type SchemaOfAnyVariant<Types extends AnnotationTypes> = {
+  [Name in keyof Types["variants"]]: SchemaOfVariant<Types, Name>;
+}[keyof Types["variants"]];
+
+/** What `getUnion` gives: the schema of every variant, and of the annotation itself unless `Base` is false. */
+type UnionOf<Types extends AnnotationTypes, Base extends boolean> = z.ZodDiscriminatedUnion<
+  (([Base] extends [false] ? never : SchemaOfBase<Types>) | SchemaOfAnyVariant<Types>)[],
+  "variant"
+>;
+
+/**
+ * What `getRecord` gives: one object with the schema of every variant under its name, and that of
+ * the annotation itself under its namespace, unless `Base` is false.
+ */
+type RecordOf<Types extends AnnotationTypes, Base extends boolean> = z.ZodObject<
+  Simplify<
+    ([Base] extends [false] ? {} : { [Key in Types["namespace"]]: SchemaOfBase<Types> }) & {
+      [Name in keyof Types["variants"] & string]: SchemaOfVariant<Types, Name>;
+    }
+  >,
+  z.core.$strip
+>;
+
+/** The fields of the annotation itself, with the schema of the root as `getSchema()` gives it. */
+type FieldsOfBase<Types extends AnnotationTypes> = WithRootSchema<Types["field"], Types["namespace"], SchemaOfBase<Types>>;
+
+/** The fields of one variant. Its name is no id, so they come from the schema without it, apart from the root. */
+type FieldsOfVariant<Types extends AnnotationTypes, Name extends keyof Types["variants"]> = WithRootSchema<
+  FieldsOf<PickedSchema<Types, Name>, Types["namespace"], Types["separator"], Types["enums"], Types["exclude"]>,
+  Types["namespace"],
+  SchemaOfVariant<Types, Name>
+>;
+
+/** The same fields, with `Schema` as the schema of the root. */
+type WithRootSchema<Field extends FieldType, Root extends string, Schema> = Field extends { id: Root }
+  ? { [Key in keyof Field]: Key extends "schema" ? Schema : Field[Key] }
+  : Field;
 
 type AsObject<T> = T extends z.ZodObject ? T : never;
 
@@ -392,9 +444,10 @@ export interface AnnotationReader<
   /**
    * The Zod schema of one id, as it was written, or the schemas `depth` levels below it.
    *
-   * With no id, it starts at the root, so `getSchema()` gives the full schema. Arrays hold only
-   * leaves, unless `parents` is true. The schema of an option of an enum is a `z.literal()`, or
-   * for a key of a record, the schema of the value it holds.
+   * With no id, it starts at the root, so `getSchema()` gives the full schema, with `variant` added
+   * to its root: `z.null().optional()` on the annotation itself, and the name of a variant as a
+   * `z.literal()` on that variant. Arrays hold only leaves, unless `parents` is true. The schema of
+   * an option of an enum is a `z.literal()`, or for a key of a record, the schema of the value it holds.
    */
   getSchema<
     Id extends AnyId | Namespace = Namespace,
@@ -423,7 +476,7 @@ export interface AnnotationReader<
     readonly data: z.output<Full> | z.output<Schema> | RecordId<Full>;
     readonly id?: Id;
     readonly strict?: Strict;
-  }): z.output<SchemaAt<Field, Id>> | NullUnlessStrict<Strict>;
+  }): (Id extends Namespace ? z.output<Schema> : z.output<SchemaAt<Field, Id>>) | NullUnlessStrict<Strict>;
 
   /**
    * A copy of `data` with the value at an id replaced; `data` itself is left as it was. `value` is
@@ -481,14 +534,14 @@ type VariantReader<Types extends AnnotationTypes, Name extends keyof Types["vari
   Types["namespace"],
   Types["separator"],
   Types["schema"],
-  FieldsOf<SchemaOfVariant<Types, Name>, Types["namespace"], Types["separator"], Types["enums"], Types["exclude"]>,
+  FieldsOfVariant<Types, Name>,
   IdOf<Types>
 >;
 
 /** What every annotation has, with or without variants. */
 interface AnnotationBase<Types extends AnnotationTypes>
   extends AnyAnnotation,
-    AnnotationReader<Types["schema"], Types["meta"], Types["namespace"], Types["separator"], Types["schema"], Types["field"]> {
+    AnnotationReader<Types["schema"], Types["meta"], Types["namespace"], Types["separator"], Types["schema"], FieldsOfBase<Types>> {
   readonly [INTERNALS]: Internals<Types>;
 
   /**
@@ -513,6 +566,31 @@ interface AnnotationBase<Types extends AnnotationTypes>
   getVariant(): MetaOf<Types["meta"], keyof Types["variants"] & string>[];
   /** The meta of one variant, with its name as id. */
   getVariant<Name extends keyof Types["variants"] & string>(name: Name): MetaOf<Types["meta"], Name>;
+
+  /**
+   * One `z.discriminatedUnion()` of the schema of every variant, in the order they were given, told
+   * apart by `variant`, which holds the name of the variant. With `base: true`, the schema of the
+   * annotation itself comes first, for a value whose `variant` is null or left out. It throws when
+   * that leaves it with no schema at all.
+   *
+   * @example
+   * annotation.getUnion().parse(data); // one of its variants
+   * annotation.getUnion({ base: true }).parse(data); // the annotation itself, or one of its variants
+   */
+  getUnion<Base extends boolean = false>(options?: { readonly base?: Base }): UnionOf<Types, Base>;
+
+  /**
+   * One `z.object()` with the name of every variant as a key, in the order they were given, and the
+   * schema `getSchema()` gives for that variant as its value, so a value of a variant holds its name
+   * under `variant` too. With `base: true`, the schema of the annotation itself comes first, under
+   * its namespace, and it throws when a variant has that name. Without any schema, it is an empty
+   * object.
+   *
+   * @example
+   * annotation.getRecord().parse({ 'email-only': emailOnlyData });
+   * annotation.getRecord({ base: true }).parse({ user: data, 'email-only': emailOnlyData });
+   */
+  getRecord<Base extends boolean = false>(options?: { readonly base?: Base }): RecordOf<Types, Base>;
 
   /**
    * Marks this annotation for the zod-annotate CLI, which writes it to a markdown file. Does
@@ -576,7 +654,10 @@ export interface AnnotateOptions<
   Enums extends boolean = true,
   Excluded extends string = never,
 > {
-  /** The Zod schema being annotated; the root must be a `z.object()`. */
+  /**
+   * The Zod schema being annotated; the root must be a `z.object()`, without a field called
+   * `variant`, since `getSchema()` adds one there.
+   */
   readonly schema: Schema;
   /** The shape of the meta every id gets, as a Zod object schema. */
   readonly meta: Meta;

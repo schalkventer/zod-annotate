@@ -1,3 +1,4 @@
+import type { ZodObject } from "zod";
 import type { Fields } from "./fields";
 import type { AnnotationTypes } from "./types";
 
@@ -22,10 +23,14 @@ export interface View {
 export interface VariantView extends View {
   /** The ids that `overrides` names, in schema order. */
   readonly overridden: readonly string[];
+  /** A value of the base, such as a mock, with only the fields the variant holds, and its name under `variant`. */
+  fromBase(value: Record<string, unknown>): Record<string, unknown>;
 }
 
 export interface Internals<Types extends AnnotationTypes = AnnotationTypes> {
   readonly namespace: string;
+  /** The schema as it was given to `annotate`, without the `variant` that `getSchema()` adds to its root. */
+  readonly schema: ZodObject;
   readonly base: View;
   readonly variants: ReadonlyMap<string, VariantView>;
   /** Only there for type inference; never set. */

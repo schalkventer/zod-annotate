@@ -18,6 +18,7 @@ Explain the following tool: https://github.com/schalkventer/zod-annotate/blob/ma
 + [Installation](#installation)
 + [Basic usage](#basic-usage)
 + [Example](#example)
+  + [Telling variants apart](#telling-variants-apart)
 + [Enums](#enums)
   + [Values of options](#values-of-options)
   + [Variants and generated files](#variants-and-generated-files)
@@ -413,7 +414,7 @@ annotation.getMeta({ id: 'user.profile', depth: 2 });
 
 
 annotation.getSchema();
-// the full schema
+// the full schema, with variant: z.null().optional() added to its root, which tells it apart from its variants
 
 annotation.getSchema('user');
 // same as getSchema(): the namespace gives the full schema
@@ -521,7 +522,21 @@ withVariants.variant();
 // every variant by its name, each the same as variant(name): { 'email-only': { getMeta, getSchema, getValue, setValue } }
 
 withVariants.variant('email-only').getSchema();
-// the variant schema: only id and profile.email, with profile still nullable
+// the variant schema: only id and profile.email, with profile still nullable,
+// and the name of the variant at its root, as variant: z.literal('email-only')
+
+withVariants.getUnion();
+// one z.discriminatedUnion() of every variant schema, told apart by variant, such as 'email-only'
+
+withVariants.getUnion({ base: true });
+// optional base: true adds the full schema first, for a value whose variant is null or left out
+
+withVariants.getRecord();
+// one z.object() with the name of every variant as key and its schema as value: { 'email-only': ... },
+// so the value under 'email-only' holds variant: 'email-only' too
+
+withVariants.getRecord({ base: true });
+// optional base: true adds the full schema first, under 'user', the namespace
 
 withVariants.__generate_md__({
     // the file it writes, file name included: './' or '../' is relative to this file;
@@ -606,6 +621,72 @@ a schema](#excluding-part-of-a-schema). `getSchema` returns a parent's schema as
 it was written, so `getSchema('user.profile')` is the object with its
 `.nullable()`, and `getSchema({ id: 'user.profile', depth: 1 })` returns the
 schemas of its children.
+
+### Telling variants apart
+
+`getSchema()` adds a field called `variant` to the root of the schema, which
+tells the annotation and its variants apart:
+
+| Schema                                         | `variant`                 | A value of it                  |
+| ---------------------------------------------- | ------------------------- | ------------------------------ |
+| `annotation.getSchema()`                       | `z.null().optional()`     | may leave it out, or hold null |
+| `annotation.variant('email-only').getSchema()` | `z.literal('email-only')` | must hold `'email-only'`       |
+
+Data of the annotation itself never has to carry it, so the schema still parses
+the data it did before. A value of a variant does: a variant picks only some
+fields, so without its name, a value could fit more than one variant.
+
+`getUnion()` puts every variant in one `z.discriminatedUnion()` on `variant`, in
+the order they were given, and Zod checks a value against the schema its
+`variant` names. It throws when the annotation has no variants. With
+`getUnion({ base: true })`, the schema of the annotation itself comes first, and
+a value with no `variant`, or null, is checked against it.
+
+```typescript
+withVariants.getUnion().parse(data);
+// a value of one of the variants: { id: '...', profile: { email: '...' }, variant: 'email-only' }
+
+const user = withVariants.getUnion({ base: true }).parse(data);
+
+if (user.variant === 'email-only') {
+  user.profile?.email; // typed as the email-only variant
+} else {
+  user.segment; // typed as the annotation itself
+}
+```
+
+`getRecord()` puts every variant in one `z.object()` instead, with its name as
+the key, in the order they were given. Each key holds the schema `getSchema()`
+gives, so a value for a variant holds its name under `variant` too, as its mocks
+and records do. Every key is required; add `.partial()` to make them optional.
+With `getRecord({ base: true })`, the schema of the annotation itself comes
+first, under the namespace; it then throws when a variant has the namespace as
+its name, since both would need that key.
+
+```typescript
+withVariants.getRecord().parse({
+  'email-only': { id: '...', profile: { email: 'info@gmail.com' }, variant: 'email-only' },
+});
+
+withVariants.getRecord({ base: true }).parse({
+  'user': data,
+  'email-only': { id: '...', profile: { email: 'info@gmail.com' }, variant: 'email-only' },
+});
+```
+
+`variant` is no id, so it has no meta, and `getMeta` and `getSchema` with a
+`depth` leave it out. What a variant gives holds its name, so it fits the
+schema of that variant: every record from `getValue` after `defineValues`, and
+every mock. What the annotation itself gives leaves `variant` out, as its data
+may. Since `getSchema()` adds the key, the schema can't have a field called
+`variant` at its root: `annotate` throws. Deeper down, it is a field like any
+other.
+
+Up to 0.2.4, `getSchema()` gave the schema exactly as it was given, and the
+schema of a variant had no `variant`. After upgrading, a value of a variant
+needs its name, such as one you parse with its schema, or one a mock function
+of `defineMocks` returns: spread the default mock it gets to keep it. A field
+called `variant` at the root of the schema needs another name.
 
 ## Enums
 
@@ -1165,13 +1246,13 @@ export const emailOnlyMocks = userMocks.variant('email-only').defineMock({
 });
 
 emailOnlyMocks.mock();
-// the base default mock, trimmed to the pick: { id: '...', profile: { email: '...' } }
+// the base default mock, trimmed to the pick, with the name of the variant: { id: '...', profile: { email: '...' }, variant: 'email-only' }
 
 emailOnlyMocks.mock('empty', 42);
-// any base mock works the same way, and a null parent stays null: { id: '...', profile: null }
+// any base mock works the same way, and a null parent stays null: { id: '...', profile: null, variant: 'email-only' }
 
 emailOnlyMocks.mock('gmail');
-// a mock of this variant only: { id: '...', profile: { email: 'info@gmail.com' } }
+// a mock of this variant only: { id: '...', profile: { email: 'info@gmail.com' }, variant: 'email-only' }
 
 userMocks.__generate_md__();
 // does nothing at runtime; withVariants is written to ./user.md by its own __generate_md__, so the CLI
@@ -1231,8 +1312,8 @@ those the same too.
 
 `variant(name)` gives the mocks of one variant, with the same `mock`,
 `defineMock` and `__generate_json__`. Its `mock(id?, seed?)` builds the base mock
-with that id and seed, then keeps only what the variant picks; a parent that is
-null stays null. So every base mock works on every variant. A mock defined on a
+with that id and seed, then keeps only what the variant picks, and adds the
+name of the variant under `variant`; a parent that is null stays null. So every base mock works on every variant. A mock defined on a
 variant gets that variant's default mock for the same seed, and is checked
 against the variant schema. One with the id of a base mock, such as `'default'`
 or `'empty'`, replaces it for that variant only. A variant's own `'default'` gets
@@ -1339,7 +1420,8 @@ Variant: `email-only`
   "id": "2e0b1a9a-8104-4398-a130-e0f1c668ec5f",
   "profile": {
     "email": "info@gmail.com"
-  }
+  },
+  "variant": "email-only"
 }
 ```
 ````
@@ -1370,7 +1452,8 @@ seed 42:
   "id": "33bdbf18-2cdf-4110-8746-4967412a648d",
   "profile": {
     "email": "info@gmail.com"
-  }
+  },
+  "variant": "email-only"
 }
 ```
 
@@ -1402,15 +1485,15 @@ userMocks.variant('email-only').mock('gmail');
 
 ### `annotate(options)`
 
-| Option      |                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------- |
-| `schema`    | The Zod schema to annotate; the root must be a `z.object()`.                          |
-| `meta`      | A Zod object schema for the meta every id gets. It can't have a property called `id`. |
-| `namespace` | The id of the annotation itself, and the start of every other id.                     |
-| `separator` | Optional: the string between the parts of an id, `'.'` by default.                    |
+| Option      |                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------- |
+| `schema`    | The Zod schema to annotate; the root must be a `z.object()`, without a field called `variant`. |
+| `meta`      | A Zod object schema for the meta every id gets. It can't have a property called `id`.          |
+| `namespace` | The id of the annotation itself, and the start of every other id.                              |
+| `separator` | Optional: the string between the parts of an id, `'.'` by default.                             |
 | `enums`     | Optional: whether every option of a `z.enum()` gets an id too, `true` by default: see [Enums](#enums). |
 | `exclude`   | Optional: ids that get no ids below them: see [Excluding part of a schema](#excluding-part-of-a-schema). |
-| `fallback`  | Optional: values for the meta properties that `defineMeta` may leave out.             |
+| `fallback`  | Optional: values for the meta properties that `defineMeta` may leave out.                      |
 
 It returns an annotation with these methods:
 
@@ -1419,13 +1502,15 @@ It returns an annotation with these methods:
 | `defineMeta(meta)`                                               | Sets the meta of every id, as a value per id for each meta property. A second call replaces the first.                                                                                                                                                                                                    |
 | `defineValues(values)`                                           | Optional: sets the values of many records ahead of time, as a list of ids for the field `id` and a value per id for every other field. Checks every record against the schema. A second call replaces the first.                                                                                          |
 | `getMeta(id)`, `getMeta({ id, depth, parents })`                 | The meta of one id, or of the ids `depth` levels below it, as an array. With no arguments, the meta of every leaf.                                                                                                                                                                                        |
-| `getSchema(id)`, `getSchema({ id, depth, parents })`             | The Zod schema of one id, or the schemas `depth` levels below it, as an array. With no arguments, the full schema.                                                                                                                                                                                        |
+| `getSchema(id)`, `getSchema({ id, depth, parents })`             | The Zod schema of one id, or the schemas `depth` levels below it, as an array. With no arguments, the full schema, with `variant: z.null().optional()` added to its root: see [Telling variants apart](#telling-variants-apart).                                                                          |
 | `getValue()`, `getValue(data)`, `getValue({ data, id, strict })` | The value at an id, or the whole value with no `id`. `data` is a value of the schema or, after `defineValues`, the id of a record. With no arguments, every record as an array. Inside a parent that is null or undefined it throws, or gives null with `strict: false`.                                  |
 | `setValue({ data, id, value, strict })`                          | A copy of `data` with one value replaced. `value` can be a function that gets the current value. Inside a parent that is null or undefined it throws, or creates the parent with `strict: false`; the function then gets null. The result is not checked against the schema. Throws after `defineValues`. |
 | `defineAllVariants(variants)`                                    | Sets every variant, once, and returns the same annotation typed with their names.                                                                                                                                                                                                                         |
-| `variant(name)`                                                  | One variant, with `getMeta`, `getSchema`, `getValue` and `setValue` for what it picks. After `defineValues`, its `getValue` gives only the fields it picks.                                                                                                                                               |
+| `variant(name)`                                                  | One variant, with `getMeta`, `getSchema`, `getValue` and `setValue` for what it picks. Its schema also holds its name, as `variant: z.literal(name)`. After `defineValues`, its `getValue` gives only the fields it picks, and the name.                                                                  |
 | `variant()`                                                      | Every variant, as an object keyed by variant name; each value is what `variant(name)` returns.                                                                                                                                                                                                            |
 | `getVariant()`, `getVariant(name)`                               | The meta of every variant, or of one, with its name as `id`.                                                                                                                                                                                                                                              |
+| `getUnion()`, `getUnion({ base })`                               | One `z.discriminatedUnion()` on `variant` of every variant schema; it throws if there are none. With `base: true`, the full schema comes first.                                                                                                                                                           |
+| `getRecord()`, `getRecord({ base })`                             | One `z.object()` with every variant schema under its name. With `base: true`, the full schema comes first, under the namespace.                                                                                                                                                                           |
 | `__generate_md__(options)`                                       | Marks the annotation for the CLI: `path`, `mapping`, and optionally `frontmatter` and `toc`.                                                                                                                                                                                                              |
 | `__generate_json__(options)`                                     | Marks the annotation for the CLI: `path`, and optionally `mapping` and `variant`.                                                                                                                                                                                                                         |
 
@@ -1489,6 +1574,9 @@ would write the same file or add mocks to the same markdown.
   make it a leaf.
 - **Variants and other ids.** A variant takes every id of its annotation as an
   argument, but one outside its pick throws, and is typed as `never`.
+- **A field called `variant`.** `getSchema()` adds one to the root of the
+  schema, so the schema can't have its own there: see [Telling variants
+  apart](#telling-variants-apart).
 - **Variants and refinements.** When a variant picks part of an object,
   refinements on that object are left out of the variant schema, since they may
   need fields it doesn't have. An object that is picked whole keeps them.

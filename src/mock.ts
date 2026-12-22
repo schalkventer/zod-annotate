@@ -1,7 +1,7 @@
 import { base as baseLocale, en, Faker, faker } from "@faker-js/faker";
 import { safeParse, ZodAny, ZodArray, ZodCatch, ZodDefault, ZodIntersection, ZodNonOptional, ZodNull, ZodObject, ZodPrefault, ZodReadonly, ZodUndefined, ZodUnion, ZodUnknown, type z } from "zod";
 import { fake, seed as seedSchemaFaker, setFaker } from "zod-schema-faker/v4";
-import { isOptionalOrNullable, objectOf, trimObject } from "./fields";
+import { isOptionalOrNullable, objectOf } from "./fields";
 import { singular, valuesForName } from "./generators";
 import { fail, handToCli, INTERNALS, isRecord, type Example, type Internals, type View } from "./internals";
 import type { AnyAnnotation, SchemaOfVariant, TypesOf } from "./types";
@@ -266,8 +266,9 @@ function createMocks(
   baseMocks: MocksByName,
   mocksOfVariant: (name: string) => MocksByName,
 ): { readonly mock: CreateMock; readonly variant: (name: string) => CreateMock } {
-  const { namespace, base } = internals;
-  const baseLevel: Level = { label: namespace, schema: rootOf(base, namespace), mocks: baseMocks };
+  const { namespace, schema } = internals;
+  // the schema as it was written: a mock of the annotation itself leaves out the variant that getSchema() adds
+  const baseLevel: Level = { label: namespace, schema, mocks: baseMocks };
 
   function baseMock(name: string, today: Date) {
     const generated = generate(baseLevel.schema, { key: namespace, parentKey: "", ancestors: [], today });
@@ -291,8 +292,8 @@ function createMocks(
 
         // a base mock works on every variant, unless the variant has one with the same name
         return level.mocks.has(name)
-          ? build(level, name, trimObject(baseMock("default", today), level.schema))
-          : trimObject(baseMock(name, today), level.schema);
+          ? build(level, name, view.fromBase(baseMock("default", today)))
+          : view.fromBase(baseMock(name, today));
       };
     },
   };

@@ -1,5 +1,8 @@
 import {
+  discriminatedUnion,
   exactOptional,
+  literal,
+  null as nullSchema,
   nullable,
   object,
   optional,
@@ -24,6 +27,13 @@ interface Query {
   readonly depth?: number;
   readonly parents?: boolean;
 }
+
+/**
+ * The key that `getSchema()` adds to the root of the schema: on a variant, its name as a
+ * `z.literal()`; on the annotation itself, `z.null().optional()`, so its data never has to carry
+ * it. `getUnion()` tells them apart by it.
+ */
+const VARIANT_KEY = "variant";
 
 interface VariantOptions {
   readonly variant: string;
@@ -85,7 +95,19 @@ export function annotate(options: {
   if (separator === "") fail("separator can't be empty");
   if (namespace.includes(separator)) fail(`the separator "${separator}" can't appear in the namespace "${namespace}"`);
 
-  const fields = collectFields(schema, namespace, separator, enums, exclude);
+  if (Object.hasOwn(schema.shape, VARIANT_KEY)) {
+    fail(
+      `the schema of "${namespace}" can't have a field called "${VARIANT_KEY}" at its root, since getSchema() adds one there, ` +
+        "to tell it apart from its variants",
+    );
+  }
+
+  // the key that tells it apart from its variants is no id, so it is only in the schema of the root
+  const fields = withRootSchema(
+    collectFields(schema, namespace, separator, enums, exclude),
+    namespace,
+    schema.safeExtend({ [VARIANT_KEY]: nullSchema().optional() }),
+  );
 
   for (const id of exclude) {
     // what is below another excluded id is gone already, so there is nothing left to check
@@ -182,7 +204,12 @@ export function annotate(options: {
     }
 
     const keptSchema = trim(schema, namespace);
-    const keptFields = collectFields(keptSchema, namespace, separator, enums, exclude);
+    // the name is no id, so it has no meta: it is only in the schema of the root, and in its values
+    const keptFields = withRootSchema(
+      collectFields(keptSchema, namespace, separator, enums, exclude),
+      namespace,
+      keptSchema.safeExtend({ [VARIANT_KEY]: literal(name) }),
+    );
     const variantMeta = createMeta(name, `the meta of ${where}`, (property) => own[property]);
 
     /** The schema with only the kept ids; whatever is kept whole stays the schema it was. */
@@ -217,13 +244,18 @@ export function annotate(options: {
       return child;
     }
 
+    /** A value of the base, with only the kept fields, and the name of the variant. */
+    function fromBase(value: Record<string, unknown>): Record<string, unknown> {
+      return { ...trimObject(value, keptSchema), [VARIANT_KEY]: name };
+    }
+
     let trimmedFrom: Records | undefined;
     let trimmed: Records | undefined;
 
     /** The records with only the kept fields, trimmed once for every call to defineValues. */
     function recordsOf(): Records | undefined {
       if (trimmedFrom !== records) {
-        trimmed = records && new Map([...records].map(([id, record]) => [id, trimObject(record, keptSchema)]));
+        trimmed = records && new Map([...records].map(([id, record]) => [id, fromBase(record)]));
         trimmedFrom = records;
       }
 
@@ -235,6 +267,7 @@ export function annotate(options: {
       fields: keptFields,
       overridden: [...keptFields.keys()].filter((id) => overridden.has(id)),
       metaOf: (id: string) => (id === namespace ? { ...variantMeta, id: namespace } : metaFrom(id, overrides, definition)),
+      fromBase,
       recordsOf,
     };
   }
@@ -245,8 +278,20 @@ export function annotate(options: {
     return variant ?? fail(`"${name}" is not a variant of "${namespace}"`);
   }
 
+  /**
+   * What `getSchema()` gives for every variant, under its name, in the order they were given, after
+   * that of the annotation itself, under its namespace, if `withBase` is true.
+   */
+  function schemasByName(withBase: boolean): [string, ZodObject][] {
+    const views: [string, View][] = [...(withBase ? [[namespace, base] as [string, View]] : []), ...(variants ?? [])];
+
+    // the root of every view is a z.object(), with the key that tells it apart from the others
+    return views.map(([name, view]) => [name, fieldAt(view.fields, namespace).schema as ZodObject]);
+  }
+
   const internals: Internals = {
     namespace,
+    schema,
     base,
     get variants() {
       return variants ?? new Map<string, VariantView>();
@@ -350,6 +395,22 @@ export function annotate(options: {
         ? [...(variants?.values() ?? [])].map((variant) => ({ ...variant.meta }))
         : { ...variantAt(name).meta },
 
+    getUnion({ base: withBase = false }: { readonly base?: boolean } = {}): unknown {
+      const [first, ...rest] = schemasByName(withBase).map(([, schemaOfView]) => schemaOfView);
+
+      if (!first) fail(`getUnion() needs at least one variant, and "${namespace}" has none; pass base: true to include the annotation itself`);
+
+      return discriminatedUnion(VARIANT_KEY, [first, ...rest]);
+    },
+
+    getRecord({ base: withBase = false }: { readonly base?: boolean } = {}): unknown {
+      if (withBase && variants?.has(namespace)) {
+        fail(`getRecord({ base: true }) can't key a variant called "${namespace}" by its name, since the annotation itself has that key`);
+      }
+
+      return object(Object.fromEntries(schemasByName(withBase)));
+    },
+
     __generate_md__(options: unknown): void {
       handToCli({ format: "md", annotation: internals, options, method: annotation.__generate_md__ });
     },
@@ -441,6 +502,11 @@ function createReader(view: View, namespace: string, separator: string, recordsO
       return replace(data, pathOf(fields, id), true);
     },
   };
+}
+
+/** The same fields, with `schema` as the schema of the root. */
+function withRootSchema(fields: Fields, namespace: string, schema: ZodObject): Fields {
+  return new Map([...fields].map(([id, field]) => [id, id === namespace ? { ...field, schema } : field]));
 }
 
 function fieldAt(fields: Fields, id: string): Field {

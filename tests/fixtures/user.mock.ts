@@ -46,13 +46,13 @@ export const emailOnlyMocks = userMocks.variant('email-only').defineMock({
 });
 
 emailOnlyMocks.mock();
-// the base default mock, trimmed to the pick: { id: '...', profile: { email: '...' } }
+// the base default mock, trimmed to the pick, with the name of the variant: { id: '...', profile: { email: '...' }, variant: 'email-only' }
 
 emailOnlyMocks.mock('empty', 42);
-// any base mock works the same way, and a null parent stays null: { id: '...', profile: null }
+// any base mock works the same way, and a null parent stays null: { id: '...', profile: null, variant: 'email-only' }
 
 emailOnlyMocks.mock('gmail');
-// a mock of this variant only: { id: '...', profile: { email: 'info@gmail.com' } }
+// a mock of this variant only: { id: '...', profile: { email: 'info@gmail.com' }, variant: 'email-only' }
 
 userMocks.__generate_md__();
 // does nothing at runtime; withVariants is written to ./user.md by its own __generate_md__, so the CLI

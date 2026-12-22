@@ -79,7 +79,7 @@ describe("exclude", () => {
   it("leaves the schema and the mocks as they were", () => {
     const annotation = create();
 
-    expect(annotation.getSchema()).toBe(Station);
+    expect(annotation.getSchema().shape).toEqual({ ...Station.shape, variant: expect.anything() });
     expect(Station.safeParse(defineMocks(annotation).mock("default", 1)).success).toBe(true);
   });
 

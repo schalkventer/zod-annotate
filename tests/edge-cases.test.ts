@@ -78,7 +78,7 @@ describe("annotate", () => {
     const describeAll = <Schema extends z.ZodObject>(schema: Schema) => annotate({ namespace: "any", meta: NoMeta, schema }).getSchema();
     const schema = z.object({ a: z.string() });
 
-    expect(describeAll(schema)).toBe(schema);
+    expect(describeAll(schema).shape.a).toBe(schema.shape.a);
   });
 });
 
@@ -176,15 +176,26 @@ describe("variants", () => {
     expectTypeOf<z.output<typeof schema>>().toEqualTypeOf<{
       c: { [x: string]: unknown; d: string } | null;
       f?: { g: string } | undefined;
+      variant: "v";
     }>();
-    expect(schema.safeParse({ c: null, b: "unknown to this variant" }).success).toBe(false);
-    expect(schema.parse({ c: { d: "", other: 1 } })).toEqual({ c: { d: "", other: 1 } });
+    expect(schema.safeParse({ c: null, variant: "v", b: "unknown to this variant" }).success).toBe(false);
+    expect(schema.parse({ c: { d: "", other: 1 }, variant: "v" })).toEqual({ c: { d: "", other: 1 }, variant: "v" });
   });
 
   it("keep the schema itself, with its refinements, when a parent is picked whole", () => {
     const annotation = base().defineAllVariants([{ variant: "v", pick: ["a.c"], meta: { title: "V" } }]);
 
     expect(annotation.variant("v").getSchema("a.c")).toBe(annotation.getSchema("a.c"));
+  });
+
+  it("keep the refinements of the root, as well as its name, when a variant picks every field", () => {
+    const schema = z.object({ b: z.string() }).refine(({ b }) => b !== "bad");
+    const variant = annotate({ namespace: "a", meta: Title, schema })
+      .defineAllVariants([{ variant: "all", pick: ["a.b"], meta: { title: "All" } }])
+      .variant("all");
+
+    expect(variant.getSchema().parse({ b: "good", variant: "all" })).toEqual({ b: "good", variant: "all" });
+    expect(variant.getSchema().safeParse({ b: "bad", variant: "all" }).success).toBe(false);
   });
 
   it("type an id outside the pick as never, since it throws", () => {
@@ -204,10 +215,14 @@ describe("variants", () => {
     })
       .defineAllVariants([{ variant: "email-only", pick: ["user.id", "user.profile.email"], meta: { title: "Email only" } }])
       .variant("email-only");
-    const data = { id: "1", profile: { email: "a@b.co" } };
+    const data = { id: "1", profile: { email: "a@b.co" }, variant: "email-only" } as const;
 
     expect(variant.getValue({ data, id: "user.profile.email" })).toBe("a@b.co");
-    expectTypeOf(variant.setValue({ data, id: "user.id", value: "2" })).toEqualTypeOf<{ id: string; profile: { email: string } | null }>();
+    expectTypeOf(variant.setValue({ data, id: "user.id", value: "2" })).toEqualTypeOf<{
+      id: string;
+      profile: { email: string } | null;
+      variant: "email-only";
+    }>();
   });
 
   it("reject overrides of the namespace, whose meta is the variant's own, and override parents they need", () => {
@@ -373,10 +388,10 @@ describe("defineMocks", () => {
       { variant: "two", pick: ["a.c"], meta: { title: "Two" } },
     ]);
     const mocks = defineMocks(annotation, {
-      variants: { one: { x: (value) => ({ b: `${value.b}!` }) }, two: { y: (value) => ({ c: value.c + 1 }) } },
+      variants: { one: { x: (value) => ({ ...value, b: `${value.b}!` }) }, two: { y: (value) => ({ ...value, c: value.c + 1 }) } },
     });
 
-    expect(mocks.variant("two").mock("y", 1)).toEqual({ c: mocks.variant("two").mock("default", 1).c + 1 });
+    expect(mocks.variant("two").mock("y", 1)).toEqual({ c: mocks.variant("two").mock("default", 1).c + 1, variant: "two" });
     // @ts-expect-error: 'y' is a mock of the other variant
     expect(() => mocks.variant("one").mock("y")).toThrow('"y"');
     // @ts-expect-error: 'y' is a mock of a variant, not of the base
