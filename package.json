@@ -43,6 +43,7 @@
     "prepublishOnly": "npm run check && npm run build && npm run validate"
   },
   "dependencies": {
+    "get-tsconfig": "^4.14.8",
     "jiti": "^2.7.0"
   },
   "peerDependencies": {

@@ -4,6 +4,7 @@ import Module, { createRequire, registerHooks, syncBuiltinESMExports } from "nod
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { createFilesMatcher, createPathsMatcher, getTsconfig, parseTsconfig, type TsConfigResult } from "get-tsconfig";
 import { createJiti } from "jiti";
 import { fail, GENERATE_HOOK, isRecord, type Example, type GenerateCall, type MetaRecord } from "./internals";
 import { renderExamples, renderMarkdown } from "./markdown";
@@ -73,8 +74,12 @@ async function collectCalls(files: readonly string[], folder: string): Promise<R
   Reflect.set(globalThis, GENERATE_HOOK, hook);
   stubPackageAssets();
 
+  const referenced = findReferencedTsconfig(folder, files);
+
   const jiti = createLoader(path.join(folder, "zod-annotate.js"), {
     tsconfigPaths: true,
+    // jiti would take a tsconfig path, but reads it only as a folder to search up from for tsconfig.json
+    ...(referenced && { alias: aliasesOf(referenced) }),
     virtualModules: ASSET_STUBS,
     // the default, and .jsx
     extensions: [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".json"],
@@ -94,6 +99,65 @@ async function collectCalls(files: readonly string[], folder: string): Promise<R
   if (failures.length > 0) throw new Error(failures.join("\n\n"));
 
   return calls;
+}
+
+/**
+ * The tsconfig that holds the paths of the files, when jiti can't find it. jiti reads only the nearest
+ * tsconfig.json, which in a setup like Vite's has no paths, just references to the configs that do.
+ * This takes the first referenced config with paths that includes any of the files, as `tsc -b` would.
+ */
+function findReferencedTsconfig(folder: string, files: readonly string[]): TsConfigResult | undefined {
+  const nearest = getTsconfig(folder);
+
+  if (!nearest || nearest.config.compilerOptions?.paths) return undefined;
+
+  for (const reference of nearest.config.references ?? []) {
+    const resolved = path.resolve(path.dirname(nearest.path), reference.path);
+    const file = resolved.endsWith(".json") ? resolved : path.join(resolved, "tsconfig.json");
+    let config: TsConfigResult["config"];
+
+    try {
+      config = parseTsconfig(file);
+    } catch {
+      // a reference that can't be read doesn't stop the files from being imported
+      continue;
+    }
+
+    const tsconfig = { path: file, config };
+
+    if (config.compilerOptions?.paths && files.some(createFilesMatcher(tsconfig))) return tsconfig;
+  }
+
+  return undefined;
+}
+
+/**
+ * The paths of a tsconfig as jiti aliases, which match by prefix. That covers `"@/*": ["./src/*"]` and
+ * `"name": ["./file.ts"]`, though the latter then also takes `name/sub`. A pattern with text after its
+ * `*`, or whose first target has, is left out, as are fallback targets.
+ */
+function aliasesOf(tsconfig: TsConfigResult): Record<string, string> {
+  const match = createPathsMatcher(tsconfig);
+  const alias: Record<string, string> = {};
+  // get-tsconfig works out where a pattern leads, so baseUrl and ${configDir} count as they do for tsc
+  const rest = "zod-annotate-rest";
+
+  for (const pattern of Object.keys(tsconfig.config.compilerOptions?.paths ?? {})) {
+    const star = pattern.indexOf("*");
+
+    if (star === -1) {
+      const target = match?.(pattern)[0];
+
+      if (target) alias[pattern] = target;
+    } else if (star === pattern.length - 1 && pattern.endsWith("/*")) {
+      const prefix = pattern.slice(0, -1);
+      const target = match?.(prefix + rest)[0];
+
+      if (target?.endsWith(rest)) alias[prefix] = target.slice(0, -rest.length);
+    }
+  }
+
+  return alias;
 }
 
 /** Makes CSS, images and the like empty modules, whether they exist or not, so components can be imported. */

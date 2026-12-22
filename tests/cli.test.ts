@@ -22,20 +22,18 @@ const annotated = (namespace: string, call = `__generate_json__({ path: './${nam
 describe("zod-annotate CLI", () => {
   let project: string;
 
+  // the project is outside this repository, so it finds both packages through path aliases
+  const paths = {
+    "zod-annotate": [path.join(root, "src/index.ts")],
+    "zod-annotate/mock": [path.join(root, "src/mock.ts")],
+    "zod": [path.join(root, "node_modules/zod/index.js")],
+    "@faker-js/faker": [path.join(root, "node_modules/@faker-js/faker/dist/index.js")],
+    "@/*": ["./src/*"],
+  };
+
   beforeEach(() => {
     project = mkdtempSync(path.join(tmpdir(), "zod-annotate-"));
-    // the project is outside this repository, so it finds both packages through path aliases
-    write("tsconfig.json", JSON.stringify({
-      compilerOptions: {
-        paths: {
-          "zod-annotate": [path.join(root, "src/index.ts")],
-          "zod-annotate/mock": [path.join(root, "src/mock.ts")],
-          "zod": [path.join(root, "node_modules/zod/index.js")],
-          "@faker-js/faker": [path.join(root, "node_modules/@faker-js/faker/dist/index.js")],
-          "@/*": ["./src/*"],
-        },
-      },
-    }));
+    write("tsconfig.json", JSON.stringify({ compilerOptions: { paths } }));
   });
 
   afterEach(() => rmSync(project, { recursive: true, force: true }));
@@ -205,6 +203,23 @@ describe("zod-annotate CLI", () => {
 
     expect(run("src")).toMatchObject({ status: 0, stderr: "" });
     expect(read("src/c.json")).toContain("From d");
+  });
+
+  it("follows the paths of the referenced tsconfig that includes the files, when the nearest one has only references", () => {
+    // as Vite sets it up; the first reference has paths too, but for other files
+    write("tsconfig.json", JSON.stringify({ files: [], references: [{ path: "./tsconfig.node.json" }, { path: "./tsconfig.app.json" }] }));
+    write("tsconfig.node.json", JSON.stringify({ compilerOptions: { paths: { "@/*": ["./elsewhere/*"] } }, include: ["vite.config.ts"] }));
+    write("tsconfig.app.json", JSON.stringify({ compilerOptions: { paths }, include: ["src"] }));
+    cpSync(path.join(root, "tests/fixtures/user.ts"), path.join(project, "src/user.ts"));
+    write("src/user.mock.ts", readFileSync(path.join(root, "tests/fixtures/user.mock.ts"), "utf8").replace(/(["'])\.\/user\1/, "'@/user'"));
+    // registered once, as through tsconfig.json itself
+    write("src/a.ts", annotated("a", undefined, "import '@/b';").replace("const annotation", "export const annotation"));
+    write("src/b.ts", annotated("b").replace("const annotation", "export const annotation"));
+    write("src/c.ts", "import { annotation } from '@/b'; // __generate_json__(\nannotation.defineMeta({ title: { 'b': 'From c', 'b.id': 'ID' } });");
+
+    expect(run("src")).toMatchObject({ status: 0, stderr: "" });
+    expect(read("src/user.md")).toContain(fixture("user-examples.md"));
+    expect(read("src/b.json")).toContain("From c");
   });
 
   it.runIf(process.platform === "win32")("registers it once when the terminal runs in a folder with a lowercase drive letter", () => {
